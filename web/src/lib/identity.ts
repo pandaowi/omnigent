@@ -351,7 +351,7 @@ function scheduledTaskHostId(url: string, init: RequestInit | undefined): string
 let currentIsAdmin = false;
 let currentIsSupervisor = false;
 let currentPrimaryDivision: string | null = null;
-let currentOrganizations: Array<{ id: string; name: string; role: string }> = [];
+let currentOrganizations: { id: string; name: string; role: string }[] = [];
 let identityResolved = false;
 let identityPromise: Promise<string | null> | null = null;
 // A `/v1/me` that fails in transit says nothing about the viewer, so it is
@@ -470,7 +470,7 @@ async function probeIdentity(): Promise<boolean> {
         is_admin?: boolean;
         is_supervisor?: boolean;
         primary_division?: string | null;
-        organizations?: Array<{ id: string; name: string; role: string }>;
+        organizations?: { id: string; name: string; role: string }[];
       };
       currentUserId = data.user_id;
       currentIsAdmin = data.is_admin ?? false;
@@ -581,7 +581,7 @@ export function getCurrentPrimaryDivision(): string | null {
 }
 
 /** Organizations and roles the current user belongs to. */
-export function getCurrentOrganizations(): Array<{ id: string; name: string; role: string }> {
+export function getCurrentOrganizations(): { id: string; name: string; role: string }[] {
   return currentOrganizations;
 }
 

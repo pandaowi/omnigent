@@ -14,6 +14,7 @@ import { MembersPage } from "./MembersPage";
 import type { AccountListEntry } from "@/lib/accountsApi";
 import * as accountsApi from "@/lib/accountsApi";
 import * as identity from "@/lib/identity";
+import * as runnersApi from "@/lib/runnersApi";
 import { SERVER_INFO_OFFLINE_FALLBACK } from "@/lib/bootCapabilities";
 
 const mocks = vi.hoisted(() => ({
@@ -47,6 +48,14 @@ vi.mock("@/lib/accountsApi", () => ({
   deleteUser: vi.fn(),
 }));
 
+vi.mock("@/lib/runnersApi", () => ({
+  fetchHostsList: vi.fn(),
+  fetchExecutionOverview: vi.fn(),
+  fetchOrganizations: vi.fn(),
+  fetchRunnerReadyHarnesses: vi.fn(),
+  updateUserExecution: vi.fn(),
+}));
+
 function user(overrides: Partial<AccountListEntry> = {}): AccountListEntry {
   return {
     id: "bob",
@@ -72,8 +81,14 @@ beforeEach(() => {
   mocks.serverVersion = "0.3.0.dev0";
   mocks.singleUser = false;
   mocks.bootFallback = false;
+  vi.mocked(runnersApi.fetchHostsList).mockResolvedValue([]);
+  vi.mocked(runnersApi.fetchExecutionOverview).mockResolvedValue({});
+  vi.mocked(runnersApi.fetchOrganizations).mockResolvedValue([]);
+  vi.mocked(runnersApi.fetchRunnerReadyHarnesses).mockResolvedValue([]);
+  vi.mocked(runnersApi.updateUserExecution).mockResolvedValue(true);
   vi.mocked(identity.resolveIdentity).mockResolvedValue("admin");
   vi.mocked(identity.getCurrentIsAdmin).mockReturnValue(true);
+  vi.mocked(identity.getCurrentIsSupervisor).mockReturnValue(false);
   vi.mocked(accountsApi.listUsers).mockResolvedValue([]);
   vi.mocked(accountsApi.createInvite).mockResolvedValue({
     ok: true,
@@ -285,5 +300,107 @@ describe("MembersPage under OIDC (read-only)", () => {
     expect(within(bobRow).queryByRole("button", { name: /Reset/ })).toBeNull();
     expect(within(bobRow).queryByRole("button", { name: /Remove/ })).toBeNull();
     expect(screen.getByText(/added on first sign-in/)).toBeInTheDocument();
+  });
+});
+
+it("chooses a startup model independently of the allowed-model policy", async () => {
+  vi.mocked(accountsApi.listUsers).mockResolvedValue([user({ id: "bob" })]);
+  vi.mocked(runnersApi.fetchHostsList).mockResolvedValue([
+    { host_id: "runner", name: "Development Runner", owner: "admin", status: "online" },
+  ]);
+  vi.mocked(runnersApi.fetchExecutionOverview).mockResolvedValue({
+    bob: {
+      host_id: "runner",
+      level: 1,
+      harness: "codex-native",
+      allowed_harnesses: ["codex-native"],
+      default_model: "model-alpha",
+      allowed_models: null,
+    },
+  });
+  vi.mocked(runnersApi.fetchRunnerReadyHarnesses).mockResolvedValue([
+    { harnessKey: "codex", harnessName: "Codex", models: ["model-alpha", "model-beta"] },
+  ]);
+  renderPage();
+  fireEvent.click(await screen.findByRole("button", { name: "bob" }));
+  const model = await screen.findByRole("combobox", { name: "Default model" });
+  await waitFor(() => expect(model).toHaveTextContent("model-alpha"));
+  expect(screen.getByRole("radio", { name: "All models" })).toBeChecked();
+  fireEvent.click(model);
+  fireEvent.click(await screen.findByRole("option", { name: "model-beta" }));
+  fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
+  await waitFor(() =>
+    expect(runnersApi.updateUserExecution).toHaveBeenCalledWith(
+      "bob",
+      "runner",
+      null,
+      "codex-native",
+      "model-beta",
+      ["codex-native"],
+    ),
+  );
+});
+
+it("filters members through the themed role menu", async () => {
+  vi.mocked(accountsApi.listUsers).mockResolvedValue([
+    user({ id: "admin", is_admin: true }),
+    user({ id: "bob" }),
+  ]);
+  renderPage();
+  await screen.findByRole("button", { name: "bob" });
+  fireEvent.click(screen.getByRole("combobox", { name: "Filter by role" }));
+  fireEvent.click(await screen.findByRole("option", { name: "Member" }));
+  expect(screen.getByRole("button", { name: "bob" })).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "admin" })).toBeNull();
+});
+
+describe("grouped member directory", () => {
+  it("collapses and expands a division while retaining unique totals", async () => {
+    vi.mocked(accountsApi.listUsers).mockResolvedValue([
+      user({
+        id: "shared",
+        organizations: [
+          { id: "engineering", name: "Engineering", role: "member" },
+          { id: "finance", name: "Finance", role: "supervisor" },
+        ],
+      }),
+    ]);
+    renderPage();
+    const engineering = await screen.findByRole("button", { name: "Toggle Engineering" });
+    expect(screen.getAllByRole("button", { name: "shared" })).toHaveLength(2);
+    expect(screen.getByText("1 of 1")).toBeInTheDocument();
+    fireEvent.click(engineering);
+    expect(engineering).toHaveAttribute("aria-expanded", "false");
+    expect(screen.getAllByRole("button", { name: "shared" })).toHaveLength(1);
+    fireEvent.click(engineering);
+    expect(screen.getAllByRole("button", { name: "shared" })).toHaveLength(2);
+  });
+
+  it("shows only managed branches to a supervisor even with broader account data", async () => {
+    vi.mocked(identity.getCurrentIsAdmin).mockReturnValue(false);
+    vi.mocked(identity.getCurrentIsSupervisor).mockReturnValue(true);
+    vi.mocked(identity.resolveIdentity).mockResolvedValue("lead");
+    vi.mocked(accountsApi.listUsers).mockResolvedValue([
+      user({
+        id: "lead",
+        organizations: [{ id: "engineering", name: "Engineering", role: "supervisor" }],
+      }),
+      user({
+        id: "shared",
+        organizations: [
+          { id: "engineering", name: "Engineering", role: "member" },
+          { id: "finance", name: "Finance", role: "supervisor" },
+        ],
+      }),
+      user({ id: "outsider", organizations: [{ id: "finance", name: "Finance", role: "member" }] }),
+      user({ id: "owner", is_admin: true }),
+    ]);
+    renderPage();
+    await screen.findByRole("button", { name: "Toggle Engineering" });
+    expect(screen.getByRole("button", { name: "shared" })).toBeInTheDocument();
+    expect(screen.queryByText("Finance")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "outsider" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "owner" })).not.toBeInTheDocument();
+    expect(screen.getByText("2 of 2")).toBeInTheDocument();
   });
 });

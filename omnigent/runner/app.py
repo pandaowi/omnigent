@@ -8043,6 +8043,8 @@ def create_runner_app(
                         "detail": "session message body must be a JSON object",
                     },
                 )
+            # User-added children use the same result delivery as tool-spawned workers.
+            await _ensure_subagent_work_entry(conversation_id)
             message_body = _TurnMessage(body, current_scheduled_run())
             message_body["conversation_id"] = conversation_id
 

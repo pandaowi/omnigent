@@ -2,6 +2,7 @@
  * Client API for Runners, Organizations, and Member Execution Management.
  */
 
+import { authenticatedFetch } from "./identity";
 import { withBasePath } from "./basePath";
 
 export interface HostItem {
@@ -9,23 +10,23 @@ export interface HostItem {
   name: string;
   owner: string;
   status: "online" | "offline";
-  configured_harnesses?: Record<string, any>;
+  configured_harnesses?: Record<string, unknown>;
 }
 
 export interface HostAssignments {
-  users: Array<{
+  users: {
     user_id: string;
     level: number;
     assigned_by: string;
     created_at: number;
     allowed_models?: string[] | null;
-  }>;
-  organizations: Array<{
+  }[];
+  organizations: {
     organization_id: string;
     name: string;
     created_at: number;
     allowed_models?: string[] | null;
-  }>;
+  }[];
 }
 
 export interface OrganizationItem {
@@ -37,18 +38,18 @@ export interface OrganizationItem {
   member_count: number;
   supervisors?: string[];
   assigned_hosts?: string[];
-  assigned_host_details?: Array<{
+  assigned_host_details?: {
     host_id: string;
     allowed_models: string[] | null;
-  }>;
+  }[];
 }
 
 export interface OrganizationDetail extends OrganizationItem {
-  members: Array<{ user_id: string; role: string; created_at: number }>;
-  assigned_host_details?: Array<{
+  members: { user_id: string; role: string; created_at: number }[];
+  assigned_host_details?: {
     host_id: string;
     allowed_models: string[] | null;
-  }>;
+  }[];
 }
 
 export interface ReadyHarnessGroup {
@@ -69,7 +70,7 @@ export interface AvailableRuntime {
 
 export async function fetchHostsList(): Promise<HostItem[]> {
   try {
-    const res = await fetch(withBasePath("/v1/hosts"), { cache: "no-store" });
+    const res = await authenticatedFetch(withBasePath("/v1/hosts"), { cache: "no-store" });
     if (!res.ok) return [];
     const data = await res.json();
     return data.hosts || [];
@@ -80,7 +81,9 @@ export async function fetchHostsList(): Promise<HostItem[]> {
 
 export async function fetchHostAssignments(hostId: string): Promise<HostAssignments | null> {
   try {
-    const res = await fetch(withBasePath(`/v1/hosts/${hostId}/assignments`), { cache: "no-store" });
+    const res = await authenticatedFetch(withBasePath(`/v1/hosts/${hostId}/assignments`), {
+      cache: "no-store",
+    });
     if (!res.ok) return null;
     return await res.json();
   } catch {
@@ -97,27 +100,38 @@ export async function fetchRunnerReadyHarnesses(host: HostItem): Promise<ReadyHa
   const conf = host.configured_harnesses || {};
 
   // Check which distinct harness families are strictly ready (status === true)
-  const isCodexReady = conf["codex-native"] === true || conf["codex"] === true || conf["native-codex"] === true;
+  const isCodexReady =
+    conf["codex-native"] === true || conf["codex"] === true || conf["native-codex"] === true;
   const isAgyReady =
     conf["antigravity-native"] === true ||
     conf["antigravity"] === true ||
     conf["native-antigravity"] === true ||
     conf["native-agy"] === true ||
     conf["agy-native"] === true;
-  const isClaudeReady = conf["claude-native"] === true || conf["claude"] === true || conf["native-claude"] === true;
+  const isClaudeReady =
+    conf["claude-native"] === true || conf["claude"] === true || conf["native-claude"] === true;
   const isOpenCodeReady =
-    conf["opencode-native"] === true || conf["opencode"] === true || conf["native-opencode"] === true;
+    conf["opencode-native"] === true ||
+    conf["opencode"] === true ||
+    conf["native-opencode"] === true;
 
   // 1. Probed Codex models if ready
   if (isCodexReady) {
     let models: string[] = [];
     try {
-      const res = await fetch(withBasePath(`/v1/hosts/${host.host_id}/harnesses/codex-native/model-options`), { cache: "no-store" });
+      const res = await authenticatedFetch(
+        withBasePath(`/v1/hosts/${host.host_id}/harnesses/codex-native/model-options`),
+        { cache: "no-store" },
+      );
       if (res.ok) {
         const data = await res.json();
-        models = (data.models || []).map((m: any) => m.id || m.model).filter(Boolean);
+        models = (data.models || [])
+          .map((m: { id?: string; model?: string }) => m.id || m.model)
+          .filter((id: string | undefined): id is string => Boolean(id));
       }
-    } catch {}
+    } catch {
+      /* Keep offline fallback models when discovery is unavailable. */
+    }
     if (models.length === 0) {
       models = [
         "gpt-6.1-sol",
@@ -141,12 +155,19 @@ export async function fetchRunnerReadyHarnesses(host: HostItem): Promise<ReadyHa
   if (isAgyReady) {
     let models: string[] = [];
     try {
-      const res = await fetch(withBasePath(`/v1/hosts/${host.host_id}/harnesses/antigravity-native/model-options`), { cache: "no-store" });
+      const res = await authenticatedFetch(
+        withBasePath(`/v1/hosts/${host.host_id}/harnesses/antigravity-native/model-options`),
+        { cache: "no-store" },
+      );
       if (res.ok) {
         const data = await res.json();
-        models = (data.models || []).map((m: any) => m.id || m.model).filter(Boolean);
+        models = (data.models || [])
+          .map((m: { id?: string; model?: string }) => m.id || m.model)
+          .filter((id: string | undefined): id is string => Boolean(id));
       }
-    } catch {}
+    } catch {
+      /* Keep offline fallback models when discovery is unavailable. */
+    }
     if (models.length === 0) {
       models = [
         "gemini-4-argon-high",
@@ -178,10 +199,15 @@ export async function fetchRunnerReadyHarnesses(host: HostItem): Promise<ReadyHa
   // 3. Claude Code models if strictly ready (not needs-auth)
   if (isClaudeReady) {
     try {
-      const res = await fetch(withBasePath(`/v1/hosts/${host.host_id}/harnesses/claude-native/model-options`), { cache: "no-store" });
+      const res = await authenticatedFetch(
+        withBasePath(`/v1/hosts/${host.host_id}/harnesses/claude-native/model-options`),
+        { cache: "no-store" },
+      );
       if (res.ok) {
         const data = await res.json();
-        const models = (data.models || []).map((m: any) => m.id || m.model).filter(Boolean);
+        const models = (data.models || [])
+          .map((m: { id?: string; model?: string }) => m.id || m.model)
+          .filter((id: string | undefined): id is string => Boolean(id));
         if (models.length > 0) {
           groups.push({
             harnessKey: "claude",
@@ -190,19 +216,28 @@ export async function fetchRunnerReadyHarnesses(host: HostItem): Promise<ReadyHa
           });
         }
       }
-    } catch {}
+    } catch {
+      /* Keep offline fallback models when discovery is unavailable. */
+    }
   }
 
   // 4. OpenCode models if ready
   if (isOpenCodeReady) {
     let models: string[] = [];
     try {
-      const res = await fetch(withBasePath(`/v1/hosts/${host.host_id}/harnesses/opencode-native/model-options`), { cache: "no-store" });
+      const res = await authenticatedFetch(
+        withBasePath(`/v1/hosts/${host.host_id}/harnesses/opencode-native/model-options`),
+        { cache: "no-store" },
+      );
       if (res.ok) {
         const data = await res.json();
-        models = (data.models || []).map((m: any) => m.id || m.model).filter(Boolean);
+        models = (data.models || [])
+          .map((m: { id?: string; model?: string }) => m.id || m.model)
+          .filter((id: string | undefined): id is string => Boolean(id));
       }
-    } catch {}
+    } catch {
+      /* Keep offline fallback models when discovery is unavailable. */
+    }
     groups.push({
       harnessKey: "opencode",
       harnessName: "OpenCode",
@@ -215,8 +250,9 @@ export async function fetchRunnerReadyHarnesses(host: HostItem): Promise<ReadyHa
 
 export async function fetchAllAvailableRuntimes(hosts: HostItem[]): Promise<AvailableRuntime[]> {
   const list: AvailableRuntime[] = [];
-  for (const h of hosts) {
-    const readyHarnesses = await fetchRunnerReadyHarnesses(h);
+  const catalogs = await Promise.all(hosts.map(fetchRunnerReadyHarnesses));
+  for (const [index, h] of hosts.entries()) {
+    const readyHarnesses = catalogs[index];
     for (const rh of readyHarnesses) {
       list.push({
         id: `${h.host_id}:${rh.harnessKey}`,
@@ -244,7 +280,9 @@ export interface UserExecutionSetting {
 
 export async function fetchExecutionOverview(): Promise<Record<string, UserExecutionSetting>> {
   try {
-    const res = await fetch(withBasePath("/v1/users/execution-overview"), { cache: "no-store" });
+    const res = await authenticatedFetch(withBasePath("/v1/users/execution-overview"), {
+      cache: "no-store",
+    });
     if (!res.ok) return {};
     const data = await res.json();
     return data.overview || data.users || {};
@@ -255,7 +293,9 @@ export async function fetchExecutionOverview(): Promise<Record<string, UserExecu
 
 export async function fetchMyExecution(): Promise<UserExecutionSetting | null> {
   try {
-    const res = await fetch(withBasePath("/v1/users/me/execution"), { cache: "no-store" });
+    const res = await authenticatedFetch(withBasePath("/v1/users/me/execution"), {
+      cache: "no-store",
+    });
     if (!res.ok) return null;
     const data = await res.json();
     return data.execution || null;
@@ -273,17 +313,21 @@ export async function updateUserExecution(
   allowedHarnesses: string[] | null = null,
 ): Promise<boolean> {
   try {
-    const res = await fetch(withBasePath(`/v1/users/${encodeURIComponent(targetUserId)}/execution`), {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        host_id: hostId,
-        allowed_models: allowedModels && allowedModels.length > 0 ? allowedModels : null,
-        harness: harness || null,
-        default_model: defaultModel || null,
-        allowed_harnesses: allowedHarnesses && allowedHarnesses.length > 0 ? allowedHarnesses : null,
-      }),
-    });
+    const res = await authenticatedFetch(
+      withBasePath(`/v1/users/${encodeURIComponent(targetUserId)}/execution`),
+      {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          host_id: hostId,
+          allowed_models: allowedModels && allowedModels.length > 0 ? allowedModels : null,
+          harness: harness || null,
+          default_model: defaultModel || null,
+          allowed_harnesses:
+            allowedHarnesses && allowedHarnesses.length > 0 ? allowedHarnesses : null,
+        }),
+      },
+    );
     return res.ok;
   } catch {
     return false;
@@ -297,7 +341,7 @@ export async function assignUserToHost(
   allowedModels?: string[] | null,
 ): Promise<boolean> {
   try {
-    const res = await fetch(withBasePath(`/v1/hosts/${hostId}/assignments`), {
+    const res = await authenticatedFetch(withBasePath(`/v1/hosts/${hostId}/assignments`), {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -314,9 +358,12 @@ export async function assignUserToHost(
 
 export async function unassignUserFromHost(hostId: string, username: string): Promise<boolean> {
   try {
-    const res = await fetch(withBasePath(`/v1/hosts/${hostId}/assignments/users/${encodeURIComponent(username)}`), {
-      method: "DELETE",
-    });
+    const res = await authenticatedFetch(
+      withBasePath(`/v1/hosts/${hostId}/assignments/users/${encodeURIComponent(username)}`),
+      {
+        method: "DELETE",
+      },
+    );
     return res.ok;
   } catch {
     return false;
@@ -329,7 +376,7 @@ export async function assignOrgToHost(
   allowedModels?: string[] | null,
 ): Promise<boolean> {
   try {
-    const res = await fetch(withBasePath(`/v1/hosts/${hostId}/assignments`), {
+    const res = await authenticatedFetch(withBasePath(`/v1/hosts/${hostId}/assignments`), {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -343,11 +390,19 @@ export async function assignOrgToHost(
   }
 }
 
-export async function unassignOrgFromHost(hostId: string, organizationId: string): Promise<boolean> {
+export async function unassignOrgFromHost(
+  hostId: string,
+  organizationId: string,
+): Promise<boolean> {
   try {
-    const res = await fetch(withBasePath(`/v1/hosts/${hostId}/assignments/organizations/${encodeURIComponent(organizationId)}`), {
-      method: "DELETE",
-    });
+    const res = await authenticatedFetch(
+      withBasePath(
+        `/v1/hosts/${hostId}/assignments/organizations/${encodeURIComponent(organizationId)}`,
+      ),
+      {
+        method: "DELETE",
+      },
+    );
     return res.ok;
   } catch {
     return false;
@@ -356,7 +411,7 @@ export async function unassignOrgFromHost(hostId: string, organizationId: string
 
 export async function fetchOrganizations(): Promise<OrganizationItem[]> {
   try {
-    const res = await fetch(withBasePath("/v1/organizations"), { cache: "no-store" });
+    const res = await authenticatedFetch(withBasePath("/v1/organizations"), { cache: "no-store" });
     if (!res.ok) return [];
     const data = await res.json();
     return data.organizations || [];
@@ -365,9 +420,12 @@ export async function fetchOrganizations(): Promise<OrganizationItem[]> {
   }
 }
 
-export async function createOrganization(name: string, description?: string): Promise<OrganizationItem | null> {
+export async function createOrganization(
+  name: string,
+  description?: string,
+): Promise<OrganizationItem | null> {
   try {
-    const res = await fetch(withBasePath("/v1/organizations"), {
+    const res = await authenticatedFetch(withBasePath("/v1/organizations"), {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ name, description }),
@@ -381,7 +439,7 @@ export async function createOrganization(name: string, description?: string): Pr
 
 export async function deleteOrganization(orgId: string): Promise<boolean> {
   try {
-    const res = await fetch(withBasePath(`/v1/organizations/${orgId}`), {
+    const res = await authenticatedFetch(withBasePath(`/v1/organizations/${orgId}`), {
       method: "DELETE",
     });
     return res.ok;
@@ -390,9 +448,13 @@ export async function deleteOrganization(orgId: string): Promise<boolean> {
   }
 }
 
-export async function addMemberToOrganization(orgId: string, username: string, role = "member"): Promise<boolean> {
+export async function addMemberToOrganization(
+  orgId: string,
+  username: string,
+  role = "member",
+): Promise<boolean> {
   try {
-    const res = await fetch(withBasePath(`/v1/organizations/${orgId}/members`), {
+    const res = await authenticatedFetch(withBasePath(`/v1/organizations/${orgId}/members`), {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ username, role }),
@@ -403,11 +465,17 @@ export async function addMemberToOrganization(orgId: string, username: string, r
   }
 }
 
-export async function removeMemberFromOrganization(orgId: string, username: string): Promise<boolean> {
+export async function removeMemberFromOrganization(
+  orgId: string,
+  username: string,
+): Promise<boolean> {
   try {
-    const res = await fetch(withBasePath(`/v1/organizations/${orgId}/members/${encodeURIComponent(username)}`), {
-      method: "DELETE",
-    });
+    const res = await authenticatedFetch(
+      withBasePath(`/v1/organizations/${orgId}/members/${encodeURIComponent(username)}`),
+      {
+        method: "DELETE",
+      },
+    );
     return res.ok;
   } catch {
     return false;
@@ -416,7 +484,10 @@ export async function removeMemberFromOrganization(orgId: string, username: stri
 
 export async function fetchOrganizationDetails(orgId: string): Promise<OrganizationDetail | null> {
   try {
-    const res = await fetch(withBasePath(`/v1/organizations/${encodeURIComponent(orgId)}`), { cache: "no-store" });
+    const res = await authenticatedFetch(
+      withBasePath(`/v1/organizations/${encodeURIComponent(orgId)}`),
+      { cache: "no-store" },
+    );
     if (!res.ok) return null;
     return await res.json();
   } catch {
@@ -430,8 +501,10 @@ export async function updateOrganizationMemberRole(
   role: string,
 ): Promise<boolean> {
   try {
-    const res = await fetch(
-      withBasePath(`/v1/organizations/${encodeURIComponent(orgId)}/members/${encodeURIComponent(userId)}/role`),
+    const res = await authenticatedFetch(
+      withBasePath(
+        `/v1/organizations/${encodeURIComponent(orgId)}/members/${encodeURIComponent(userId)}/role`,
+      ),
       {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
@@ -447,15 +520,34 @@ export async function updateOrganizationMemberRole(
 // Backward-compatible exports
 export const POPULAR_PROVIDER_MODELS: Record<string, string[]> = {
   "Codex Built-in": [
-    "gpt-6.1-sol", "gpt-6-astra", "gpt-6.1-terra", "gpt-6-sol", "gpt-6-luna", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna"
+    "gpt-6.1-sol",
+    "gpt-6-astra",
+    "gpt-6.1-terra",
+    "gpt-6-sol",
+    "gpt-6-luna",
+    "gpt-5.6-sol",
+    "gpt-5.6-terra",
+    "gpt-5.6-luna",
   ],
-  "Antigravity": [
-    "gemini-4-argon-high", "gemini-4-argon-medium", "gemini-4-argon-low",
-    "gemini-3.8-flash-high", "gemini-3.8-flash-medium", "gemini-3.8-flash-low",
-    "claude-opus-5-5-high", "claude-opus-5-5-medium", "claude-opus-5-5-low",
-    "claude-sonnet-5-5-high", "claude-sonnet-5-5-medium", "claude-sonnet-5-5-low",
-    "gpt-oss-120b-medium", "gemini-2.5-pro", "gemini-2.5-flash", "gemini-2.0-flash", "gemini-1.5-pro"
-  ]
+  Antigravity: [
+    "gemini-4-argon-high",
+    "gemini-4-argon-medium",
+    "gemini-4-argon-low",
+    "gemini-3.8-flash-high",
+    "gemini-3.8-flash-medium",
+    "gemini-3.8-flash-low",
+    "claude-opus-5-5-high",
+    "claude-opus-5-5-medium",
+    "claude-opus-5-5-low",
+    "claude-sonnet-5-5-high",
+    "claude-sonnet-5-5-medium",
+    "claude-sonnet-5-5-low",
+    "gpt-oss-120b-medium",
+    "gemini-2.5-pro",
+    "gemini-2.5-flash",
+    "gemini-2.0-flash",
+    "gemini-1.5-pro",
+  ],
 };
 
 export async function fetchHostModelOptions(hostId: string): Promise<{
@@ -463,15 +555,20 @@ export async function fetchHostModelOptions(hostId: string): Promise<{
   allByProvider: Record<string, string[]>;
 }> {
   try {
-    const res = await fetch(withBasePath(`/v1/hosts/${hostId}/harnesses/codex-native/model-options`), { cache: "no-store" });
+    const res = await authenticatedFetch(
+      withBasePath(`/v1/hosts/${hostId}/harnesses/codex-native/model-options`),
+      { cache: "no-store" },
+    );
     const data = res.ok ? await res.json() : {};
-    const detected = (data.models || []).map((m: any) => m.id || m.model).filter(Boolean);
+    const detected = (data.models || [])
+      .map((m: { id?: string; model?: string }) => m.id || m.model)
+      .filter((id: string | undefined): id is string => Boolean(id));
     return {
       detected,
       allByProvider: {
-        "Codex": detected.length > 0 ? detected : POPULAR_PROVIDER_MODELS["Codex Built-in"],
-        "Antigravity": POPULAR_PROVIDER_MODELS["Antigravity"],
-      }
+        Codex: detected.length > 0 ? detected : POPULAR_PROVIDER_MODELS["Codex Built-in"],
+        Antigravity: POPULAR_PROVIDER_MODELS["Antigravity"],
+      },
     };
   } catch {
     return {

@@ -253,6 +253,9 @@ class AgentConfigPatch(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
     description: str | None = Field(default=None, max_length=4096)
+    display_name: str | None = Field(default=None, max_length=255)
+    avatar: str | None = Field(default=None, max_length=64)
+    host_id: str | None = Field(default=None, max_length=255)
     instructions: str | None = None
     model: str | None = Field(default=None, min_length=1)
     harness: str | None = Field(default=None, min_length=1)
@@ -289,12 +292,30 @@ class AgentConfigObject(BaseModel):
 
     id: str
     name: str
+    display_name: str | None = None
+    avatar: str | None = None
     version: int
     description: str | None = None
     harness: str | None = None
     model: str | None = None
+    host_id: str | None = None
+    squad: dict[str, Any] | None = None
     instructions: str | None = None
     mcp_servers: dict[str, AgentMCPConfig] = Field(default_factory=dict)
+
+
+class AgentSquadRequest(BaseModel):
+    """Compose registered agents without exposing their bundle credentials."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    name: str = Field(pattern=r"^[a-zA-Z0-9_-]+$", max_length=255)
+    display_name: str = Field(min_length=1, max_length=255)
+    avatar: str | None = Field(default=None, max_length=64)
+    description: str | None = Field(default=None, max_length=4096)
+    leader_id: str = Field(min_length=1)
+    member_ids: list[str] = Field(default_factory=list, max_length=50)
+    agent_id: str | None = None
 
 
 class SkillSummary(BaseModel):
@@ -444,12 +465,16 @@ class AgentObject(BaseModel):
     id: str
     object: str = "agent"
     name: str
+    display_name: str | None = None
+    avatar: str | None = None
+    division_shared: bool = False
     version: int = 1
     description: str | None = None
     instructions: str | None = None
     created_at: int
     updated_at: int | None = None
     harness: str | None = None
+    model: str | None = None
     host_id: str | None = None
     mcp_servers: list[MCPServerSummary] = Field(default_factory=list)
     mcp_servers_editable: bool = False
@@ -479,10 +504,17 @@ class AgentList(BaseModel):
 
     object: Literal["list"] = "list"
     data: list[AgentObject] = Field(default_factory=list)
+    shared_agents: list[AgentObject] = Field(default_factory=list)
     first_id: str | None = None
     last_id: str | None = None
     has_more: bool = False
     suppressed_agent_names: list[str] = Field(default_factory=list)
+
+
+class AgentDivisionAssignment(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    division_ids: list[Annotated[str, Field(min_length=1, max_length=64)]] = Field(max_length=50)
 
 
 # ── Session Policies ───────────────────────────────────────────

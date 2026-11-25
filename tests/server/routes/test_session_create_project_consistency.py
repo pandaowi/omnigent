@@ -907,3 +907,31 @@ async def test_legacy_string_repository_is_ignored_without_failing_the_create(db
         )
         assert resolved.body.workspaces is None
         assert resolved.body.sandbox_provider == "modal"
+
+
+@pytest.mark.parametrize("team", [False, True])
+async def test_agent_mention_uses_child_authorization_and_rejects_teams(
+    project_create_client: httpx.AsyncClient, tmp_path: Path, team: bool
+) -> None:
+    artifacts = LocalArtifactStore(str(tmp_path / "artifacts"))
+    artifacts.put(
+        f"{OTHER_AGENT_ID}/bundle",
+        build_agent_bundle(
+            "explicit-custom", description="multi-role agent team" if team else "Reviewer"
+        ),
+    )
+    parent = await project_create_client.post(
+        "/v1/sessions", json={"agent_id": CUSTOM_AGENT_ID}, headers=_headers()
+    )
+    assert parent.status_code == 201, parent.text
+    body = {
+        "agent_id": OTHER_AGENT_ID,
+        "parent_session_id": parent.json()["id"],
+        "labels": {"omnigent.agent_mention": "true"},
+    }
+    child = await project_create_client.post("/v1/sessions", json=body, headers=_headers())
+    assert child.status_code == (400 if team else 201), child.text
+    if not team:
+        assert child.json()["parent_session_id"] == parent.json()["id"]
+        denied = await project_create_client.post("/v1/sessions", json=body, headers=_headers(BOB))
+        assert denied.status_code in (403, 404), denied.text

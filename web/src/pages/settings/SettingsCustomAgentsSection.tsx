@@ -1,12 +1,5 @@
 import { useMemo, useState } from "react";
-import {
-  BotIcon,
-  CopyIcon,
-  PlusIcon,
-  SearchIcon,
-  UsersIcon,
-  CpuIcon,
-} from "lucide-react";
+import { BotIcon, CopyIcon, PlusIcon, SearchIcon, UsersIcon, CpuIcon } from "lucide-react";
 import { Link, useNavigate } from "@/lib/routing";
 import { useServerInfo } from "@/lib/CapabilitiesContext";
 import { customAgentsSettingsEnabled } from "@/lib/capabilities";
@@ -14,7 +7,6 @@ import { useAcpHarnessIds, useHarnessLabels } from "@/lib/agentLabels";
 import { nativeCodingAgentForAgentName } from "@/lib/nativeCodingAgents";
 import { isAcpHarnessAgent } from "@/lib/agentGrouping";
 import { Button } from "@/components/ui/button";
-import { CreateAgentTeamDialog } from "@/shell/CreateAgentTeamDialog";
 import { parseTeamRoles } from "@/components/TeamCompositionCard";
 import { useSettingsRoute } from "@/shell/settingsNav";
 import {
@@ -32,7 +24,10 @@ import { SettingsItem } from "@/pages/settings/search/SettingsItem";
 import { settingsControlProps } from "@/pages/settings/search/settingsControl";
 import { BackButton } from "./HarnessCatalog";
 import { CreateAgentWizard } from "./CreateAgentWizard";
+import { CreateTeamPage } from "./CreateTeamPage";
 import { AgentDetailView } from "./AgentDetailView";
+import { AgentAvatar } from "@/components/AgentAvatar";
+import { ComposerAgentIcon } from "@/components/ComposerAgentIcon";
 import { ApiError } from "@/lib/sessionsApi";
 import { cn } from "@/lib/utils";
 
@@ -60,7 +55,6 @@ export function SettingsCustomAgentsSection() {
   const acpHarnesses = useAcpHarnessIds(supported);
   const [search, setSearch] = useState("");
   const [viewTab, setViewTab] = useState<"teams" | "all" | "single">("teams");
-  const [teamDialogOpen, setTeamDialogOpen] = useState(false);
   const [cloneAgent, setCloneAgent] = useState<ManagedAgent | null>(null);
 
   const serverAgents = useMemo(
@@ -71,13 +65,13 @@ export function SettingsCustomAgentsSection() {
     () => yours.data?.pages.flatMap((page) => page.data) ?? [],
     [yours.data],
   );
-  const detailId = agentId === "new" ? undefined : agentId;
+  const detailId = agentId === "new" || agentId === "new-team" ? undefined : agentId;
   const detail = useCustomAgent(detailId, supported);
 
   const searchTerm = search.trim().toLowerCase();
   const { builtins, filtered } = useMemo(() => {
     const matches = (a: ManagedAgent) =>
-      `${a.name} ${a.description ?? ""}`.toLowerCase().includes(searchTerm);
+      `${a.display_name ?? ""} ${a.name} ${a.description ?? ""}`.toLowerCase().includes(searchTerm);
     return {
       builtins: serverAgents.filter(
         (a) =>
@@ -97,7 +91,12 @@ export function SettingsCustomAgentsSection() {
   const isTeam = (a: ManagedAgent) => {
     if (a.name === "agent-team") return true;
     if (a.name.toLowerCase().includes("team")) return true;
-    if (a.instructions && (a.instructions.includes("## Team Members & Responsibilities") || a.instructions.includes("### Role 1:"))) return true;
+    if (
+      a.instructions &&
+      (a.instructions.includes("## Team Members & Responsibilities") ||
+        a.instructions.includes("### Role 1:"))
+    )
+      return true;
     if (a.description?.toLowerCase().includes("multi-role agent team")) return true;
     if (parseTeamRoles(a.instructions, a.description)) return true;
     return false;
@@ -130,9 +129,32 @@ export function SettingsCustomAgentsSection() {
       </SettingsItem>
     );
   }
+  if (agentId === "new-team" || cloneAgent) {
+    return (
+      <SettingsItem entry={CUSTOM_AGENT_CREATE_ENTRY} className="@container flex-1 flex flex-col">
+        <CreateTeamPage
+          initialIdentifier={cloneAgent ? `my-${cloneAgent.name}` : ""}
+          initialDisplayName={cloneAgent ? `My ${cloneAgent.display_name || cloneAgent.name}` : ""}
+          initialDescription={
+            cloneAgent?.description ? `Custom team based on ${cloneAgent.name}` : ""
+          }
+          initialHarness={cloneAgent?.harness || "codex"}
+          onCancel={() => {
+            setCloneAgent(null);
+            navigate(BASE);
+          }}
+          onSave={async (input) => {
+            const agent = await save.mutateAsync(input);
+            setCloneAgent(null);
+            navigate(agentPath(agent.id));
+          }}
+        />
+      </SettingsItem>
+    );
+  }
   if (detailId) {
     return (
-      <SettingsItem entry={CUSTOM_AGENT_DETAIL_ENTRY} className="@container px-6 md:px-8 py-6">
+      <SettingsItem entry={CUSTOM_AGENT_DETAIL_ENTRY} className="@container flex-1 flex flex-col">
         {!detail.data && back}
         {detail.isError && detail.data && (
           <p role="alert" className="mb-4 text-ui">
@@ -210,16 +232,11 @@ export function SettingsCustomAgentsSection() {
             Create Agent
           </Link>
         </Button>
-        <Button
-          size="sm"
-          onClick={() => {
-            setCloneAgent(null);
-            setTeamDialogOpen(true);
-          }}
-          className="gap-1.5 font-medium"
-        >
-          <UsersIcon className="size-4" />
-          Create Team
+        <Button asChild size="sm" className="gap-1.5 font-medium">
+          <Link to={`${BASE}/new-team`}>
+            <UsersIcon className="size-4 text-primary" />
+            Create Team
+          </Link>
         </Button>
       </div>
 
@@ -236,7 +253,7 @@ export function SettingsCustomAgentsSection() {
                 : "text-muted-foreground hover:text-foreground",
             )}
           >
-            <UsersIcon className="size-3.5" />
+            <UsersIcon className="size-3.5 text-primary" />
             <span>Agent Teams ({teamAgents.length})</span>
           </button>
           <button
@@ -249,7 +266,7 @@ export function SettingsCustomAgentsSection() {
                 : "text-muted-foreground hover:text-foreground",
             )}
           >
-            <BotIcon className="size-3.5" />
+            <BotIcon className="size-3.5 text-status-green" />
             <span>All Agents ({filtered.length + builtins.length})</span>
           </button>
           <button
@@ -262,30 +279,11 @@ export function SettingsCustomAgentsSection() {
                 : "text-muted-foreground hover:text-foreground",
             )}
           >
-            <CpuIcon className="size-3.5" />
+            <CpuIcon className="size-3.5 text-link" />
             <span>Single Agents ({singleAgents.length})</span>
           </button>
         </div>
       </div>
-
-      <CreateAgentTeamDialog
-        open={teamDialogOpen}
-        onOpenChange={setTeamDialogOpen}
-        initialName={cloneAgent ? `my-${cloneAgent.name}` : ""}
-        initialDescription={cloneAgent?.description ? `Custom team based on ${cloneAgent.name}` : ""}
-        initialRoles={cloneAgent ? (parseTeamRoles(cloneAgent.instructions, cloneAgent.description) ?? undefined) : undefined}
-        initialHarness={cloneAgent?.harness || "codex"}
-        onCreate={async (input) => {
-          const agent = await save.mutateAsync(input);
-          navigate(agentPath(agent.id));
-        }}
-      />
-
-      {(yours.hasNextPage || servers.hasNextPage) && (
-        <p className="mb-4 text-xs text-muted-foreground">
-          Search filters loaded agents. Load more to include older agents.
-        </p>
-      )}
 
       {/* 1. AGENT TEAMS VIEW */}
       {viewTab === "teams" && (
@@ -303,12 +301,14 @@ export function SettingsCustomAgentsSection() {
                   <div className="flex flex-col gap-2.5">
                     <div className="flex items-start justify-between gap-2">
                       <div className="flex items-center gap-2.5">
-                        <div className="flex size-9 items-center justify-center rounded-lg bg-muted text-foreground">
-                          <UsersIcon className="size-4.5" />
+                        <div className="flex size-9 items-center justify-center rounded-lg bg-primary/10 text-primary">
+                          <AgentAvatar avatar={team.avatar} isTeam className="size-4.5" />
                         </div>
                         <div>
                           <div className="flex items-center gap-2">
-                            <span className="font-semibold text-sm">{team.name}</span>
+                            <span className="font-semibold text-sm">
+                              {team.display_name?.trim() || team.name}
+                            </span>
                             <span className="rounded-full bg-muted px-2 py-0.5 text-[10px] font-medium text-muted-foreground border border-border">
                               Team
                             </span>
@@ -337,7 +337,9 @@ export function SettingsCustomAgentsSection() {
                             key={r.id || i}
                             className="flex items-center gap-1 rounded bg-muted/80 px-2 py-0.5 text-[10px] font-medium text-foreground"
                           >
-                            <span className="text-muted-foreground font-mono font-bold">#{i + 1}</span>
+                            <span className="text-muted-foreground font-mono font-bold">
+                              #{i + 1}
+                            </span>
                             <span>{r.roleName}</span>
                           </div>
                         ))}
@@ -357,10 +359,7 @@ export function SettingsCustomAgentsSection() {
                       <Button
                         size="xs"
                         variant="outline"
-                        onClick={() => {
-                          setCloneAgent(team);
-                          setTeamDialogOpen(true);
-                        }}
+                        onClick={() => setCloneAgent(team)}
                         className="h-7 text-xs gap-1"
                       >
                         <CopyIcon className="size-3" />
@@ -378,18 +377,14 @@ export function SettingsCustomAgentsSection() {
               <UsersIcon className="size-8 text-muted-foreground/50 mb-2" />
               <p className="text-sm font-medium">No agent teams found</p>
               <p className="text-xs text-muted-foreground max-w-sm mt-1">
-                Create an autonomous multi-role squad to divide complex work into planning, coding, and review.
+                Create an autonomous multi-role squad to divide complex work into planning, coding,
+                and review.
               </p>
-              <Button
-                size="sm"
-                onClick={() => {
-                  setCloneAgent(null);
-                  setTeamDialogOpen(true);
-                }}
-                className="mt-4 gap-1.5 font-medium"
-              >
-                <PlusIcon className="size-3.5" />
-                Create Your First Team
+              <Button asChild size="sm" className="mt-4 gap-1.5 font-medium">
+                <Link to={`${BASE}/new-team`}>
+                  <PlusIcon className="size-3.5" />
+                  Create Your First Team
+                </Link>
               </Button>
             </div>
           )}
@@ -399,97 +394,155 @@ export function SettingsCustomAgentsSection() {
       {/* 2. ALL / SINGLE AGENTS VIEW */}
       {viewTab !== "teams" && (
         <div className="space-y-6">
-          <section aria-label="Your agents">
-            <div className="flex items-center justify-between mb-2">
-              <h2 className="text-xs font-medium text-muted-foreground">Custom Agents</h2>
-            </div>
-            {(viewTab === "single" ? filtered.filter((a) => !isTeam(a)) : filtered).length > 0 && (
-              <div className="overflow-x-auto rounded-xl border border-border bg-card/30">
-                <table className="w-full min-w-[42rem] text-left text-xs">
-                  <thead>
-                    <tr className="border-b border-border text-muted-foreground bg-muted/20">
-                      <th scope="col" className="h-9 px-3 font-medium">
-                        Agent
-                      </th>
-                      <th scope="col" className="h-9 w-[100px] px-3 font-medium">
-                        Status
-                      </th>
-                      <th scope="col" className="h-9 w-[140px] px-3 font-medium">
-                        Runtime
-                      </th>
-                      <th scope="col" className="h-9 w-[110px] whitespace-nowrap px-3 font-medium">
-                        Created
-                      </th>
-                      <th scope="col" className="h-9 w-[110px] whitespace-nowrap px-3 font-medium">
-                        Last edited
-                      </th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-border/60">
-                    {(viewTab === "single" ? filtered.filter((a) => !isTeam(a)) : filtered).map(
-                      (agent) => (
-                        <tr
-                          key={agent.id}
-                          className="relative transition-colors hover:bg-muted/40 focus-within:bg-muted/40"
-                        >
-                          <td className="max-w-0 px-3 py-2.5">
-                            <Link
-                              to={agentPath(agent.id)}
-                              componentId="settings.custom_agents.review"
-                              className="flex items-center gap-2.5 rounded-sm outline-none after:absolute after:inset-0 focus-visible:ring-2 focus-visible:ring-ring"
-                              aria-label={agent.name}
-                            >
-                              <span className="relative flex size-7 shrink-0 items-center justify-center rounded-lg border border-border bg-card text-muted-foreground">
-                                {isTeam(agent) ? (
-                                  <UsersIcon className="size-3.5" aria-hidden />
-                                ) : (
-                                  <BotIcon className="size-3.5" aria-hidden />
-                                )}
-                                <span className="absolute -bottom-0.5 -right-0.5 size-1.5 rounded-full bg-emerald-500 ring-2 ring-background" />
-                              </span>
-                              <span className="min-w-0 flex items-center gap-2">
-                                <span className="font-semibold text-foreground truncate">
-                                  {agent.name}
-                                </span>
-                                {isTeam(agent) && (
-                                  <span className="rounded border border-border bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground shrink-0">
-                                    Team
-                                  </span>
-                                )}
-                                {agent.description && (
-                                  <span className="truncate text-muted-foreground hidden sm:inline">
-                                    {agent.description}
-                                  </span>
-                                )}
-                              </span>
-                            </Link>
-                          </td>
-                          <td className="whitespace-nowrap px-3 py-2.5">
-                            <span className="inline-flex items-center gap-1.5 font-medium text-emerald-500">
-                              <span className="size-1.5 rounded-full bg-emerald-500" />
-                              Online
-                            </span>
-                          </td>
-                          <td className="whitespace-nowrap px-3 py-2.5 text-muted-foreground">
-                            {labels[agent.harness ?? ""] ?? agent.harness ?? "Unknown"}
-                          </td>
-                          <td className="whitespace-nowrap px-3 py-2.5 text-muted-foreground tabular-nums">
-                            {date(agent.created_at)}
-                          </td>
-                          <td className="whitespace-nowrap px-3 py-2.5 text-muted-foreground tabular-nums">
-                            {date(agent.updated_at)}
-                          </td>
-                        </tr>
-                      ),
+          <section aria-label="Your agents" data-settings-region="custom-agents-list:yourAgents">
+            <div className="space-y-6">
+              {[
+                {
+                  key: "agents",
+                  title: "Agents",
+                  agents: filtered.filter((agent) => !isTeam(agent)),
+                },
+                ...(viewTab === "all"
+                  ? [{ key: "teams", title: "Teams", agents: filtered.filter(isTeam) }]
+                  : []),
+              ].map((group) => (
+                <section key={group.key} aria-label={group.title}>
+                  <h2 className="mb-2 flex items-center gap-2 text-xs font-medium text-muted-foreground">
+                    {group.key === "teams" ? (
+                      <UsersIcon className="size-3.5 text-primary" />
+                    ) : (
+                      <BotIcon className="size-3.5 text-status-green" />
                     )}
-                  </tbody>
-                </table>
-              </div>
-            )}
+                    {group.title}
+                    <span className="tabular-nums">({group.agents.length})</span>
+                  </h2>
+                  {group.agents.length > 0 && (
+                    <div className="overflow-x-auto rounded-xl border border-border bg-card/30">
+                      <table className="w-full min-w-[42rem] text-left text-xs">
+                        <thead>
+                          <tr className="border-b border-border text-muted-foreground bg-muted/20">
+                            <th scope="col" className="h-9 px-3 font-medium">
+                              Agent
+                            </th>
+                            <th scope="col" className="h-9 w-[100px] px-3 font-medium">
+                              Status
+                            </th>
+                            <th scope="col" className="h-9 w-[140px] px-3 font-medium">
+                              Runner
+                            </th>
+                            <th
+                              scope="col"
+                              className="h-9 w-[110px] whitespace-nowrap px-3 font-medium"
+                            >
+                              Created
+                            </th>
+                            <th
+                              scope="col"
+                              className="h-9 w-[110px] whitespace-nowrap px-3 font-medium"
+                            >
+                              Last edited
+                            </th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-border/60">
+                          {group.agents.map((agent) => (
+                            <tr
+                              key={agent.id}
+                              className="relative transition-colors hover:bg-muted/40 focus-within:bg-muted/40"
+                            >
+                              <td className="max-w-0 px-3 py-2.5">
+                                <Link
+                                  to={agentPath(agent.id)}
+                                  componentId="settings.custom_agents.review"
+                                  className="flex items-center gap-2.5 rounded-sm outline-none after:absolute after:inset-0 focus-visible:ring-2 focus-visible:ring-ring"
+                                  aria-label={agent.display_name?.trim() || agent.name}
+                                  data-settings-row-action="open"
+                                >
+                                  <span
+                                    className={cn(
+                                      "relative flex size-7 shrink-0 items-center justify-center rounded-lg border",
+                                      isTeam(agent)
+                                        ? "border-primary/20 bg-primary/10 text-primary"
+                                        : "border-status-green/20 bg-status-green/10 text-status-green",
+                                    )}
+                                  >
+                                    <AgentAvatar
+                                      avatar={agent.avatar}
+                                      isTeam={isTeam(agent)}
+                                      className="size-3.5"
+                                    />
+                                    <span className="absolute -bottom-0.5 -right-0.5 size-1.5 rounded-full bg-emerald-500 ring-2 ring-background" />
+                                  </span>
+                                  <span className="min-w-0 flex-1 flex items-center gap-2">
+                                    <span className="font-semibold text-foreground whitespace-nowrap shrink-0">
+                                      {agent.display_name?.trim() || agent.name}
+                                    </span>
+                                    {isTeam(agent) && (
+                                      <span className="rounded border border-border bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground shrink-0">
+                                        Team
+                                      </span>
+                                    )}
+                                    {agent.description && (
+                                      <span className="min-w-0 flex-1 truncate text-muted-foreground hidden sm:inline">
+                                        {agent.description}
+                                      </span>
+                                    )}
+                                  </span>
+                                </Link>
+                              </td>
+                              <td className="whitespace-nowrap px-3 py-2.5">
+                                <span className="inline-flex items-center gap-1.5 font-medium text-emerald-500">
+                                  <span className="size-1.5 rounded-full bg-emerald-500" />
+                                  Online
+                                </span>
+                              </td>
+                              <td className="whitespace-nowrap px-3 py-2.5 text-muted-foreground">
+                                <span className="inline-flex items-center gap-1.5">
+                                  <ComposerAgentIcon
+                                    agent={{
+                                      name: agent.harness ?? agent.name,
+                                      harness: agent.harness,
+                                    }}
+                                    className="size-3.5 shrink-0"
+                                  />
+                                  <span>
+                                    {labels[agent.harness ?? ""] ?? agent.harness ?? "Unknown"}
+                                  </span>
+                                </span>
+                              </td>
+                              <td className="whitespace-nowrap px-3 py-2.5 text-muted-foreground tabular-nums">
+                                {date(agent.created_at)}
+                              </td>
+                              <td className="whitespace-nowrap px-3 py-2.5 text-muted-foreground tabular-nums">
+                                {date(agent.updated_at)}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+
+                  {group.agents.length === 0 &&
+                    filtered.length > 0 &&
+                    !yours.isPending &&
+                    !yours.isError && (
+                      <p className="rounded-lg border border-dashed border-border p-4 text-sm text-muted-foreground">
+                        {search
+                          ? `No matching ${group.title.toLowerCase()} in the loaded results.`
+                          : `No custom ${group.title.toLowerCase()} yet.`}
+                      </p>
+                    )}
+                </section>
+              ))}
+            </div>
             <ListStatus
               query={yours}
               scope="user"
-              empty={filtered.length === 0}
+              empty={
+                (viewTab === "single" ? filtered.filter((agent) => !isTeam(agent)) : filtered)
+                  .length === 0
+              }
               emptyText={
                 search
                   ? "No matching agents in the loaded results."
@@ -498,9 +551,12 @@ export function SettingsCustomAgentsSection() {
             />
           </section>
 
-          <section aria-label="Built-in agents">
+          <section
+            aria-label="Server & division agents"
+            data-settings-region="custom-agents-list:serverAgents"
+          >
             <h2 className="mb-2 text-xs font-medium text-muted-foreground">
-              Built-in &amp; server agents
+              Server &amp; division agents
             </h2>
             {(viewTab === "single" ? builtins.filter((a) => !isTeam(a)) : builtins).length > 0 && (
               <div className="overflow-x-auto rounded-xl border border-border bg-card/30">
@@ -514,7 +570,7 @@ export function SettingsCustomAgentsSection() {
                         Status
                       </th>
                       <th scope="col" className="h-9 w-[140px] px-3 font-medium">
-                        Runtime
+                        Runner
                       </th>
                     </tr>
                   </thead>
@@ -530,25 +586,33 @@ export function SettingsCustomAgentsSection() {
                               to={agentPath(agent.id)}
                               componentId="settings.custom_agents.review_server"
                               className="flex items-center gap-2.5 rounded-sm outline-none after:absolute after:inset-0 focus-visible:ring-2 focus-visible:ring-ring"
-                              aria-label={agent.name}
+                              aria-label={agent.display_name?.trim() || agent.name}
+                              data-settings-row-action="open"
                             >
-                              <span className="flex size-7 shrink-0 items-center justify-center rounded-lg border border-border bg-card text-muted-foreground">
-                                {isTeam(agent) ? (
-                                  <UsersIcon className="size-3.5" aria-hidden />
-                                ) : (
-                                  <BotIcon className="size-3.5" aria-hidden />
+                              <span
+                                className={cn(
+                                  "flex size-7 shrink-0 items-center justify-center rounded-lg border",
+                                  isTeam(agent)
+                                    ? "border-primary/20 bg-primary/10 text-primary"
+                                    : "border-status-green/20 bg-status-green/10 text-status-green",
                                 )}
+                              >
+                                <AgentAvatar
+                                  avatar={agent.avatar}
+                                  isTeam={isTeam(agent)}
+                                  className="size-3.5"
+                                />
                               </span>
-                              <span className="min-w-0 flex items-center gap-2">
-                                <span className="font-semibold text-foreground truncate">
-                                  {agent.name}
+                              <span className="min-w-0 flex-1 flex items-center gap-2">
+                                <span className="font-semibold text-foreground whitespace-nowrap shrink-0">
+                                  {agent.display_name?.trim() || agent.name}
                                 </span>
                                 {isTeam(agent) && (
                                   <span className="rounded border border-border bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground shrink-0">
                                     Team
                                   </span>
                                 )}
-                                <span className="truncate text-muted-foreground hidden sm:inline">
+                                <span className="min-w-0 flex-1 truncate text-muted-foreground hidden sm:inline">
                                   {agent.description || "Server-provided agent"}
                                 </span>
                               </span>
@@ -634,4 +698,3 @@ function ListStatus({
     </>
   );
 }
-

@@ -114,10 +114,6 @@ import {
 } from "@/pages/settings/search/settingsOwnership";
 import { MCP_SERVICES_ENTRY } from "@/pages/settings/search/catalog/mcp";
 import {
-  ACCOUNT_PASSWORD_ENTRY,
-  ACCOUNT_SIGN_OUT_ENTRY,
-} from "@/pages/settings/search/catalog/account";
-import {
   ALWAYS_USE_WORKTREE_ENTRY,
   DEFAULT_BASE_BRANCH_ENTRY,
   DELETE_WORKTREES_ON_ARCHIVE_ENTRY,
@@ -155,9 +151,13 @@ import {
 } from "@/components/ui/dialog";
 import { ALT_KEY, MOD_KEY } from "@/components/KeyboardShortcut";
 import { KeyboardShortcutsList } from "@/components/KeyboardShortcutsDialog";
-import { changePassword, getMe, logout, signOutOfBrowserSession, type CurrentAccount } from "@/lib/accountsApi";
+import {
+  changePassword,
+  getMe,
+  signOutOfBrowserSession,
+  type CurrentAccount,
+} from "@/lib/accountsApi";
 import { useAppName } from "@/lib/branding";
-import { withBasePath } from "@/lib/basePath";
 import {
   beginGithubConnect,
   disconnectGithub,
@@ -455,15 +455,20 @@ export function SettingsPage() {
 
   return (
     <PageScroll
+      clearHeader={section !== "custom-agents"}
       maxWidthClassName={section === "custom-agents" ? "max-w-none" : "max-w-4xl"}
       contentClassName={
-        section === "custom-agents" ? "min-h-full flex flex-col px-0" : "px-4 md:px-8"
+        section === "custom-agents" ? "min-h-full flex-1 flex flex-col px-0" : "px-4 md:px-8"
       }
       extraTop={section === "custom-agents" ? "0px" : undefined}
       extraBottom={section === "custom-agents" ? "0px" : "2.5rem"}
       // Reserve the scrollbar's width so the centered column doesn't shift when
       // switching between a page or tab that scrolls and one that doesn't.
-      className="[scrollbar-gutter:stable]"
+      className={
+        section === "custom-agents"
+          ? "flex flex-col [scrollbar-gutter:stable]"
+          : "[scrollbar-gutter:stable]"
+      }
     >
       {section === "appearance" && <AppearanceSection />}
       {section === "general" && <GeneralSection />}
@@ -1310,7 +1315,6 @@ function AppearanceSection() {
     <Section
       title="Appearance"
       description="Choose how IPLabs Agent Platform looks on this device."
-      descriptionClassName="text-sm"
     >
       <div className="flex flex-col gap-6">
         <div key={resetKey} className="flex flex-col gap-6">
@@ -1449,8 +1453,8 @@ function AppearanceSection() {
           <DialogHeader>
             <DialogTitle>Import settings</DialogTitle>
             <DialogDescription>
-              Choose an exported IPLabs Agent Platform settings file to apply. This will overwrite your current
-              appearance and preference settings.
+              Choose an exported IPLabs Agent Platform settings file to apply. This will overwrite
+              your current appearance and preference settings.
             </DialogDescription>
           </DialogHeader>
           {importError && (
@@ -2716,8 +2720,8 @@ function LocalCliSection() {
             ) : (
               <div className="flex flex-col gap-2">
                 <p className="text-ui text-muted-foreground">
-                  The IPLabs Agent Platform CLI wasn't found. Install it, then set its path from the connect
-                  screen:
+                  The IPLabs Agent Platform CLI wasn't found. Install it, then set its path from the
+                  connect screen:
                 </p>
                 {status.installCommand && (
                   <code className="block overflow-x-auto rounded-md border border-border bg-muted/40 px-3 py-2 text-sm">
@@ -2952,12 +2956,16 @@ function AccountSection() {
   const appName = useAppName();
   // Identity for display. Sourced from the mode-agnostic `/v1/me` probe so it
   // works under OIDC too (the accounts-only `/auth/me` doesn't exist there).
-  const [me, setMe] = useState<{
-    id: string;
-    is_admin: boolean;
-    is_supervisor: boolean;
-    primary_division: string | null;
-  } | null | "unknown">("unknown");
+  const [me, setMe] = useState<
+    | {
+        id: string;
+        is_admin: boolean;
+        is_supervisor: boolean;
+        primary_division: string | null;
+      }
+    | null
+    | "unknown"
+  >("unknown");
   const [currentAccount, setCurrentAccount] = useState<CurrentAccount | null>(null);
 
   // Change-password dialog state (lifted verbatim from the old AccountMenu).
@@ -2982,12 +2990,9 @@ function AccountSection() {
           ? null
           : {
               id: userId,
-              is_admin:
-                typeof getCurrentIsAdmin === "function" ? getCurrentIsAdmin() : false,
+              is_admin: typeof getCurrentIsAdmin === "function" ? getCurrentIsAdmin() : false,
               is_supervisor:
-                typeof getCurrentIsSupervisor === "function"
-                  ? getCurrentIsSupervisor()
-                  : false,
+                typeof getCurrentIsSupervisor === "function" ? getCurrentIsSupervisor() : false,
               primary_division:
                 typeof getCurrentPrimaryDivision === "function"
                   ? getCurrentPrimaryDivision()
@@ -2999,7 +3004,9 @@ function AccountSection() {
 
   useEffect(() => {
     if (accountsEnabled && typeof getMe === "function") {
-      void getMe().then(setCurrentAccount).catch(() => {});
+      void getMe()
+        .then(setCurrentAccount)
+        .catch(() => {});
     }
   }, [accountsEnabled]);
 
@@ -3084,7 +3091,9 @@ function AccountSection() {
                     <ShieldCheckIcon className="size-3.5 text-blue-400" />
                     <span>Supervisor</span>
                     {me.primary_division && (
-                      <span className="text-[11px] font-medium opacity-90">({me.primary_division})</span>
+                      <span className="text-[11px] font-medium opacity-90">
+                        ({me.primary_division})
+                      </span>
                     )}
                   </span>
                 ) : (
@@ -3092,7 +3101,9 @@ function AccountSection() {
                     <UserIcon className="size-3.5" />
                     <span>Member</span>
                     {me.primary_division && (
-                      <span className="text-[11px] font-normal opacity-80">({me.primary_division})</span>
+                      <span className="text-[11px] font-normal opacity-80">
+                        ({me.primary_division})
+                      </span>
                     )}
                   </span>
                 )}
@@ -3116,22 +3127,33 @@ function AccountSection() {
           </div>
 
           {/* Optional account creation / last login info */}
-          {currentAccount && (currentAccount.created_at !== null || currentAccount.last_login_at !== null) && (
-            <div className="relative mt-5 grid grid-cols-1 sm:grid-cols-2 gap-3 border-t border-border/50 pt-4 text-xs text-muted-foreground">
-              {currentAccount.created_at !== null && (
-                <div className="flex items-center gap-2">
-                  <ClockIcon className="size-3.5 text-muted-foreground/70" />
-                  <span>Member since: <strong className="font-medium text-foreground">{absoluteTime(currentAccount.created_at * 1000)}</strong></span>
-                </div>
-              )}
-              {currentAccount.last_login_at !== null && (
-                <div className="flex items-center gap-2">
-                  <span className="size-1.5 rounded-full bg-muted-foreground/60" />
-                  <span>Last active: <strong className="font-medium text-foreground">{relativeTime(currentAccount.last_login_at * 1000)}</strong></span>
-                </div>
-              )}
-            </div>
-          )}
+          {currentAccount &&
+            (currentAccount.created_at !== null || currentAccount.last_login_at !== null) && (
+              <div className="relative mt-5 grid grid-cols-1 sm:grid-cols-2 gap-3 border-t border-border/50 pt-4 text-xs text-muted-foreground">
+                {currentAccount.created_at !== null && (
+                  <div className="flex items-center gap-2">
+                    <ClockIcon className="size-3.5 text-muted-foreground/70" />
+                    <span>
+                      Member since:{" "}
+                      <strong className="font-medium text-foreground">
+                        {absoluteTime(currentAccount.created_at * 1000)}
+                      </strong>
+                    </span>
+                  </div>
+                )}
+                {currentAccount.last_login_at !== null && (
+                  <div className="flex items-center gap-2">
+                    <span className="size-1.5 rounded-full bg-muted-foreground/60" />
+                    <span>
+                      Last active:{" "}
+                      <strong className="font-medium text-foreground">
+                        {relativeTime(currentAccount.last_login_at * 1000)}
+                      </strong>
+                    </span>
+                  </div>
+                )}
+              </div>
+            )}
         </div>
 
         {/* Action / Settings Cards */}
@@ -3184,7 +3206,8 @@ function AccountSection() {
                 Session &amp; Sign Out
               </h3>
               <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
-                Sign out of your active session on this device. This will revoke your session cookie and reset cached workspace state.
+                Sign out of your active session on this device. This will revoke your session cookie
+                and reset cached workspace state.
               </p>
             </div>
 
@@ -3232,7 +3255,9 @@ function AccountSection() {
               >
                 {/* Current password */}
                 <div className="space-y-1.5">
-                  <label className="text-xs font-medium text-muted-foreground">Current Password</label>
+                  <label className="text-xs font-medium text-muted-foreground">
+                    Current Password
+                  </label>
                   <div className="relative">
                     <Input
                       type={showOldPw ? "text" : "password"}
@@ -3251,7 +3276,11 @@ function AccountSection() {
                       tabIndex={-1}
                       aria-label="Toggle password visibility"
                     >
-                      {showOldPw ? <EyeOffIcon className="size-4" /> : <EyeIcon className="size-4" />}
+                      {showOldPw ? (
+                        <EyeOffIcon className="size-4" />
+                      ) : (
+                        <EyeIcon className="size-4" />
+                      )}
                     </button>
                   </div>
                 </div>
@@ -3277,7 +3306,11 @@ function AccountSection() {
                       tabIndex={-1}
                       aria-label="Toggle password visibility"
                     >
-                      {showNewPw ? <EyeOffIcon className="size-4" /> : <EyeIcon className="size-4" />}
+                      {showNewPw ? (
+                        <EyeOffIcon className="size-4" />
+                      ) : (
+                        <EyeIcon className="size-4" />
+                      )}
                     </button>
                   </div>
                   {newPw.length > 0 && (
@@ -3297,7 +3330,9 @@ function AccountSection() {
 
                 {/* Confirm new password */}
                 <div className="space-y-1.5">
-                  <label className="text-xs font-medium text-muted-foreground">Confirm New Password</label>
+                  <label className="text-xs font-medium text-muted-foreground">
+                    Confirm New Password
+                  </label>
                   <div className="relative">
                     <Input
                       type={showConfirmPw ? "text" : "password"}
@@ -3316,7 +3351,11 @@ function AccountSection() {
                       tabIndex={-1}
                       aria-label="Toggle password visibility"
                     >
-                      {showConfirmPw ? <EyeOffIcon className="size-4" /> : <EyeIcon className="size-4" />}
+                      {showConfirmPw ? (
+                        <EyeOffIcon className="size-4" />
+                      ) : (
+                        <EyeIcon className="size-4" />
+                      )}
                     </button>
                   </div>
                   {confirmPw.length > 0 && (
@@ -3371,7 +3410,8 @@ function AccountSection() {
                   <CheckCircle2Icon className="size-8" />
                 </div>
                 <p className="text-sm text-muted-foreground">
-                  Your account password has been successfully updated. You can now use your new credentials on future sign-ins.
+                  Your account password has been successfully updated. You can now use your new
+                  credentials on future sign-ins.
                 </p>
                 <DialogFooter className="sm:justify-center pt-2">
                   <Button

@@ -4470,11 +4470,14 @@ class HostProcess:
 
         if harness in ("opencode-native", "opencode", "native-opencode"):
             try:
-                from omnigent.harnesses.opencode_native.app_server import (
-                    list_opencode_cli_model_options,
-                )
+                from omnigent.cli_config import _list_opencode_models
 
-                opencode_models = await asyncio.to_thread(list_opencode_cli_model_options)
+                model_ids = await asyncio.to_thread(_list_opencode_models)
+                if not model_ids:
+                    raise ValueError("OpenCode CLI returned no model options")
+                opencode_models = [
+                    {"id": model_id, "displayName": model_id} for model_id in model_ids
+                ]
             except Exception:
                 _logger.warning("OpenCode model catalog unavailable", exc_info=True)
                 return HostModelOptionsResultFrame(

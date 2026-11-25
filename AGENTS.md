@@ -8,26 +8,40 @@ repository.
 ## 🎯 Important: IPLabs Agent Platform Context
 
 This repository is a customized fork of **Omnigent** for **PT Imani Prima (IPLabs)**.
-- **Current Version**: `v0.22.0-iplabs.1` (Upgraded from upstream `v0.21.0` to `v0.22.0`).
+- **Current Version**: `v0.23.0-iplabs.1` (Upgraded from upstream `v0.22.0` to `v0.23.0`).
 - **Primary Branches**:
-  - `upgrade/v0.22.0-with-custom-features` (Latest integration on v0.22.0).
-  - `feat/multica-style-agents` / `main` (Custom feature development).
+  - `upgrade/v0.23.0-with-custom-features` (Latest integration on v0.23.0).
+  - `upgrade/v0.22.0-with-custom-features` / `feat/multica-style-agents` / `main`.
 - **Remotes**:
   - `origin`: `https://github.com/pandaowi/omnigent.git` (Our fork).
   - `upstream`: `https://github.com/omnigent-ai/omnigent.git` (Official base).
 
 ### 🚀 Server Matrix & Deployment Playbook:
 When instructed to deploy to server Development or Production, use these exact parameters:
-- **Development Server**: `owi@192.168.7.70` (Port 8090, URL: `http://192.168.7.70:8090`)
-- **Production Server**: `imani@192.168.7.101` (Port 8090, URL: `http://192.168.7.101:8090`)
+- **Development Server**: `owi@192.168.7.70` (Port 8090, URL: `http://192.168.7.70:8090`, Compose project: `omnigent`, Container: `omnigent-omnigent-1`)
+- **Production Server**: `imani@192.168.7.101` (Port 8090, URL: `http://192.168.7.101:8090`, Compose project: `omnigent-labs`)
 - **Standard Deploy Command**:
   ```bash
   ssh <user>@<host_ip>
   cd ~/omnigent || cd ~/omnigent-repo
-  git fetch origin && git checkout upgrade/v0.22.0-with-custom-features && git pull origin upgrade/v0.22.0-with-custom-features
+  git fetch origin && git checkout upgrade/v0.23.0-with-custom-features && git pull origin upgrade/v0.23.0-with-custom-features
   cd deploy/docker
-  docker compose -p omnigent-labs up -d --build
+  docker compose -p omnigent up -d --build   # (or omnigent-labs on 7.101)
   ```
+- **Fast Dev Sync (7.70 Testing Before Commit/Push)**:
+  ```bash
+  cd web && pnpm build
+  rsync -az --delete ../omnigent/server/static/web-ui/ owi@192.168.7.70:/tmp/web-ui-sync/
+  ssh owi@192.168.7.70 'docker exec omnigent-omnigent-1 rm -rf /build/omnigent/server/static/web-ui && docker cp /tmp/web-ui-sync omnigent-omnigent-1:/build/omnigent/server/static/web-ui && docker restart omnigent-omnigent-1'
+  ```
+
+### 🎨 Mandatory UI Design System (`charcoal-ui` Skill):
+All Web UI work MUST follow the `charcoal-ui` skill (`~/.gemini/config/skills/charcoal-ui/SKILL.md` and `../.agents/skills/charcoal-ui/SKILL.md`, plus `references/iplabs-omnigent.md`):
+- **Layout from `charcoal-ui`, Colors from Omnigent Theme**: Use `.ui-header`, `.ui-tabs`, `.ui-card`, `.ui-field`, `.ui-savebar`, and `Properties` rail structure with Omnigent CSS variables (`bg-background`, `bg-card`, `border-border`, `text-foreground`, `text-primary`) — never hardcode `#101012`/`#18181b`.
+- **Terminology**: Always use **Runner** (never *Runtime*) in user-facing UI labels.
+- **Icons, Avatars & Display Name**: Use `ComposerAgentIcon` for real harness icons and `AgentAvatar` / `AvatarPickerButton` (animals + SVG icons) for agent/squad avatars; store `display_name` and `avatar` in `config.yaml` `params`, auto-generate `Identifier` (`name`), and hide raw `Identifier` on create forms.
+- **Squad Architecture**: `CreateTeamPage.tsx` assigns registered single agents (`Leader Agent` + optional `Additional Members`), excluding teams and native/ACP harness wrappers, and bundles real sub-agents into `tools.agents` + `agents/<name>/config.yaml`.
+- **Modals**: Use `h-[min(640px,calc(100vh-4rem))] !flex flex-col !rounded-xl p-0 gap-0 overflow-hidden` and a plain `<footer>` (never `DialogFooter` with `-mx-6 -mb-6`) so buttons are never clipped.
 
 ### 🛡️ Critical Custom Layers (DO NOT BREAK / OVERWRITE):
 1. **Multica-Style Custom Agents**: Runtime host selector in `CreateAgentDialog`, live model option probing from runner CLI, and native harnesses (**Codex Native**, **OpenCode Native >=1.18.0,<2.0.0**, **Antigravity AGY / Gemini 4 Argon**).

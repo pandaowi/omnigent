@@ -14,11 +14,62 @@ from fastapi import HTTPException
 from omnigent.entities import Agent
 from omnigent.errors import ErrorCode, OmnigentError
 from omnigent.server.agent_config import agent_config_object, edit_agent_bundle
-from omnigent.server.schemas import AgentConfigPatch
+from omnigent.server.agent_squad import compose_squad_bundle
+from omnigent.server.schemas import AgentConfigPatch, AgentSquadRequest
 from omnigent.spec.parser import _ConfigYamlLoader
 from tests._helpers.session import bundle_files
 
 _CONFIG = b"spec_version: 1\nname: example\nexecutor:\n  config:\n    harness: claude-sdk\n"
+
+
+def test_profile_patch_retains_private_resources_and_clears_optional_fields():
+    config = _CONFIG + b"params: {display_name: Old, avatar: fox, custom: keep}\n"
+    config += (
+        b"tools:\n  docs:\n    type: mcp\n    url: https://example.test/mcp\n"
+        b"    headers: {Authorization: secret}\n"
+    )
+    original = bundle_files({"config.yaml": config, "files/data.bin": b"asset"})
+    updated, spec = edit_agent_bundle(
+        original, AgentConfigPatch(display_name="New Name", host_id="host-a")
+    )
+    assert spec.params == {"display_name": "New Name", "avatar": "fox", "custom": "keep"}
+    assert spec.executor.config["host_id"] == "host-a"
+    assert spec.mcp_servers[0].headers == {"Authorization": "secret"}
+    assert _files(updated)["files/data.bin"] == b"asset"
+    _, cleared = edit_agent_bundle(updated, AgentConfigPatch(avatar="", host_id=None))
+    assert "avatar" not in cleared.params
+    assert "host_id" not in cleared.executor.config
+
+
+def test_squad_snapshots_complete_bundles_and_retains_unrelated_assets_on_edit():
+    leader = bundle_files({"config.yaml": _CONFIG, "files/leader.txt": b"leader asset"})
+    child_config = (
+        _CONFIG.replace(b"example", b"reviewer")
+        + b"tools:\n  docs:\n    type: mcp\n    url: https://example.test/mcp\n"
+        b"    headers: {Authorization: private}\n"
+    )
+    member = bundle_files({"config.yaml": child_config, "files/member.txt": b"member asset"})
+    request = AgentSquadRequest(
+        name="example-squad",
+        display_name="Example Squad",
+        leader_id="leader",
+        member_ids=["reviewer"],
+    )
+    bundle = compose_squad_bundle(leader, {"reviewer": member}, request)
+    files = _files(bundle)
+    config = yaml.safe_load(files["config.yaml"])
+    child = config["params"]["squad"]["member_names"][0]
+    assert files[f"agents/{child}/files/member.txt"] == b"member asset"
+    assert b"Authorization: private" in files[f"agents/{child}/config.yaml"]
+    assert files["files/leader.txt"] == b"leader asset"
+    assert config["tools"]["agents"] == [child]
+    assert config["params"]["squad"]["member_ids"] == ["reviewer"]
+    assert b"**Assigned Harness Engine**: claude-sdk" in files[config["instructions"]]
+    request.member_ids = []
+    edited = compose_squad_bundle(leader, {}, request, bundle)
+    edited_files = _files(edited)
+    assert edited_files["files/leader.txt"] == b"leader asset"
+    assert not any(name.startswith(f"agents/{child}/") for name in edited_files)
 
 
 def _files(bundle: bytes) -> dict[str, bytes]:

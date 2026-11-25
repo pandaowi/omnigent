@@ -418,6 +418,7 @@ def create_accounts_auth_router(
             return JSONResponse(status_code=401, content={"error": "user no longer exists"})
 
         from omnigent.server.organization_store import get_organization_store
+
         org_store = get_organization_store()
         user_orgs = org_store.get_user_organizations(user.id)
         is_spv = org_store.is_user_supervisor(user.id)
@@ -447,21 +448,32 @@ def create_accounts_auth_router(
 
         is_admin = effective_admin(account_store.is_admin(caller_id))
         from omnigent.server.organization_store import get_organization_store
+
         org_store = get_organization_store()
         is_spv = org_store.is_user_supervisor(caller_id)
 
         if not is_admin and not is_spv:
-            return JSONResponse(status_code=403, content={"error": "admin or supervisor privileges required"})
+            return JSONResponse(
+                status_code=403, content={"error": "admin or supervisor privileges required"}
+            )
 
         # Guardrails for Supervisor:
         if not is_admin:
             if body.is_admin:
-                return JSONResponse(status_code=403, content={"error": "supervisors cannot grant administrator privileges"})
+                return JSONResponse(
+                    status_code=403,
+                    content={"error": "supervisors cannot grant administrator privileges"},
+                )
             supervisor_org_ids = org_store.get_supervisor_org_ids(caller_id)
             if not body.organization_id or body.organization_id not in supervisor_org_ids:
-                return JSONResponse(status_code=403, content={"error": "supervisors can only invite to their assigned division"})
+                return JSONResponse(
+                    status_code=403,
+                    content={"error": "supervisors can only invite to their assigned division"},
+                )
             if body.role not in ("member",):
-                return JSONResponse(status_code=403, content={"error": "supervisors can only invite members"})
+                return JSONResponse(
+                    status_code=403, content={"error": "supervisors can only invite members"}
+                )
 
         token_id = secrets.token_urlsafe(32)
         now = int(time.time())
@@ -557,6 +569,7 @@ def create_accounts_auth_router(
         # Consume any organization invite metadata
         try:
             from omnigent.server.organization_store import get_organization_store
+
             org_store = get_organization_store()
             org_store.consume_org_invite(body.invite, username)
         except Exception:
@@ -788,11 +801,14 @@ def create_accounts_auth_router(
 
         is_admin = effective_admin(account_store.is_admin(caller_id))
         from omnigent.server.organization_store import get_organization_store
+
         org_store = get_organization_store()
         is_spv = org_store.is_user_supervisor(caller_id)
 
         if not is_admin and not is_spv:
-            return JSONResponse(status_code=403, content={"error": "admin or supervisor privileges required"})
+            return JSONResponse(
+                status_code=403, content={"error": "admin or supervisor privileges required"}
+            )
 
         all_users = account_store.list_users()
         user_org_map = org_store.get_all_users_organizations_map()
@@ -802,8 +818,14 @@ def create_accounts_auth_router(
         else:
             # Supervisor: only show users in their division(s), strictly hide Global Admins
             managed_user_ids = set(org_store.get_supervisor_managed_users(caller_id))
+            managed_org_ids = set(org_store.get_supervisor_org_ids(caller_id))
+            user_org_map = {
+                user_id: [org for org in memberships if org["id"] in managed_org_ids]
+                for user_id, memberships in user_org_map.items()
+            }
             filtered_users = [
-                u for u in all_users
+                u
+                for u in all_users
                 if (u.id in managed_user_ids or u.id == caller_id) and not u.is_admin
             ]
 
@@ -833,11 +855,14 @@ def create_accounts_auth_router(
 
         is_admin = account_store.is_admin(caller_id)
         from omnigent.server.organization_store import get_organization_store
+
         org_store = get_organization_store()
         is_spv = org_store.is_user_supervisor(caller_id)
 
         if not is_admin and not is_spv:
-            return JSONResponse(status_code=403, content={"error": "admin or supervisor privileges required"})
+            return JSONResponse(
+                status_code=403, content={"error": "admin or supervisor privileges required"}
+            )
         if user_id == caller_id:
             return JSONResponse(status_code=400, content={"error": "cannot delete self"})
 
@@ -847,12 +872,17 @@ def create_accounts_auth_router(
 
         # Guardrail: Global Admin is immune to non-admin actions!
         if target_user.is_admin and not is_admin:
-            return JSONResponse(status_code=403, content={"error": "cannot delete an administrator"})
+            return JSONResponse(
+                status_code=403, content={"error": "cannot delete an administrator"}
+            )
 
         if not is_admin:
             managed_user_ids = set(org_store.get_supervisor_managed_users(caller_id))
             if user_id not in managed_user_ids:
-                return JSONResponse(status_code=403, content={"error": "you can only manage members in your division"})
+                return JSONResponse(
+                    status_code=403,
+                    content={"error": "you can only manage members in your division"},
+                )
 
         scheduler = getattr(request.app.state, "scheduled_task_scheduler", None)
         persistent = getattr(request.app.state, "scheduled_task_dispatch_enabled", False)
@@ -888,11 +918,14 @@ def create_accounts_auth_router(
 
         is_admin = effective_admin(account_store.is_admin(caller_id))
         from omnigent.server.organization_store import get_organization_store
+
         org_store = get_organization_store()
         is_spv = org_store.is_user_supervisor(caller_id)
 
         if not is_admin and not is_spv:
-            return JSONResponse(status_code=403, content={"error": "admin or supervisor privileges required"})
+            return JSONResponse(
+                status_code=403, content={"error": "admin or supervisor privileges required"}
+            )
 
         user = account_store.get_user(user_id)
         if user is None:
@@ -900,12 +933,17 @@ def create_accounts_auth_router(
 
         # Guardrail: Global Admin is immune to non-admin actions!
         if user.is_admin and not is_admin:
-            return JSONResponse(status_code=403, content={"error": "cannot reset password for an administrator"})
+            return JSONResponse(
+                status_code=403, content={"error": "cannot reset password for an administrator"}
+            )
 
         if not is_admin:
             managed_user_ids = set(org_store.get_supervisor_managed_users(caller_id))
             if user_id not in managed_user_ids:
-                return JSONResponse(status_code=403, content={"error": "you can only manage members in your division"})
+                return JSONResponse(
+                    status_code=403,
+                    content={"error": "you can only manage members in your division"},
+                )
 
         user = account_store.get_user(user_id)
         if user is None:
@@ -928,8 +966,8 @@ def create_accounts_auth_router(
         )
         # An admin resetting their own account keeps this session, so the
         # next request cannot sign them out before they save the password.
-        if user_id == admin_id and generation is not None:
-            _reissue_session_cookie(resp, admin_id, generation)
+        if user_id == caller_id and generation is not None:
+            _reissue_session_cookie(resp, caller_id, generation)
         return resp
 
     @router.post("/users/me/password")

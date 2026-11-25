@@ -39,6 +39,9 @@ export interface Agent {
   /** Human-readable name from the YAML's `name:` field, e.g. "hello_world".
    * Required by the spec_version: 1 parser, so always present. */
   name: string;
+  display_name?: string | null;
+  avatar?: string | null;
+  division_shared?: boolean;
   description?: string | null;
   instructions?: string | null;
   /** Harness/kind, e.g. "claude-native", "codex", "claude_sdk". null when
@@ -79,6 +82,8 @@ interface AgentObjectWire {
   id: string;
   object: "agent";
   name: string;
+  display_name?: string | null;
+  avatar?: string | null;
   description?: string | null;
   instructions?: string | null;
   harness?: string | null;

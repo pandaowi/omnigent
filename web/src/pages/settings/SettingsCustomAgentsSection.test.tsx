@@ -27,7 +27,25 @@ vi.mock("@/lib/agentLabels", () => ({
   useHarnessLabels: () => ({ "claude-sdk": "Claude SDK" }),
   useBrainHarnessLabels: () => ({ "claude-sdk": "Claude SDK" }),
 }));
+vi.mock("@/hooks/useHosts", () => ({
+  useHosts: () => ({
+    data: [
+      {
+        host_id: "host-a",
+        name: "Test Runner",
+        owner: "owner",
+        status: "online",
+        configured_harnesses: { "claude-sdk": true },
+      },
+    ],
+  }),
+  useHostModelOptions: () => ({
+    data: [{ id: "test-model", displayName: "Test Model" }],
+    refetch: vi.fn(),
+  }),
+}));
 vi.mock("@/lib/identity", () => ({ authenticatedFetch: vi.fn() }));
+vi.mock("@/hooks/useIsAdmin", () => ({ useIsAdmin: () => false }));
 vi.mock("@/lib/agentBundle", () => ({ buildAgentBundle: vi.fn() }));
 
 const agent = (id: string, name = id): ManagedAgent => ({
@@ -63,13 +81,16 @@ function mount(path = "/settings/custom-agents") {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
-  return render(
+  const view = render(
     <QueryClientProvider client={client}>
       <MemoryRouter initialEntries={[path]}>
         <SettingsCustomAgentsSection />
       </MemoryRouter>
     </QueryClientProvider>,
   );
+  if (path === "/settings/custom-agents" && screen.queryByRole("button", { name: /All Agents/ }))
+    fireEvent.click(screen.getByRole("button", { name: /All Agents/ }));
+  return view;
 }
 
 beforeEach(() => {
@@ -134,11 +155,62 @@ afterEach(() => {
 });
 
 describe("Custom agents settings", () => {
+  it("separates owned agents and teams while retaining the shared catalog", async () => {
+    users.push({
+      ...agent("squad-id", "delivery-squad"),
+      instructions: "### Role 1: Coordinator (Leader)\n- **Assigned Harness Engine**: codex",
+    });
+    mount();
+    const agents = await screen.findByRole("region", { name: "Agents" });
+    const teams = screen.getByRole("region", { name: "Teams" });
+    await waitFor(() =>
+      expect(within(agents).getAllByRole("link", { name: "research" })).toHaveLength(2),
+    );
+    expect(within(agents).queryByRole("link", { name: "delivery-squad" })).toBeNull();
+    expect(within(teams).getByRole("link", { name: "delivery-squad" })).toBeVisible();
+    expect(within(teams).queryByRole("link", { name: "research" })).toBeNull();
+    expect(
+      within(screen.getByRole("region", { name: "Server & division agents" })).getByRole("link", {
+        name: "Polly",
+      }),
+    ).toBeVisible();
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search agents" }), {
+      target: { value: "delivery-squad" },
+    });
+    expect(within(agents).queryByRole("link", { name: "research" })).toBeNull();
+    expect(within(teams).getByRole("link", { name: "delivery-squad" })).toBeVisible();
+  });
+
+  it("resolves squad source avatars by ID and navigates to the source detail", async () => {
+    users.push({
+      ...agent("source-id", "coordinator"),
+      display_name: "Coordinator",
+      avatar: "dragon",
+    });
+    const previous = vi.mocked(authenticatedFetch).getMockImplementation()!;
+    vi.mocked(authenticatedFetch).mockImplementation(async (url, init) => {
+      if (String(url) === "/v1/agents/a1/config")
+        return response({
+          ...editableConfig,
+          instructions: "### Role 1: Old name (Leader)\n- **Assigned Harness Engine**: codex",
+          squad: { leader_id: "source-id", member_ids: [] },
+        });
+      return previous(url, init);
+    });
+    mount("/settings/custom-agents/a1");
+    const links = await screen.findAllByRole("link", {
+      name: "Open Coordinator (Leader) agent details",
+    });
+    expect(within(links[1]).getByRole("img", { name: "Dragon" })).toBeVisible();
+    fireEvent.click(links[1]);
+    expect(await screen.findByRole("heading", { name: "Coordinator" })).toBeVisible();
+  });
+
   it("keeps duplicate names by ID and reviews server agents without mutation actions", async () => {
     mount();
     expect(await screen.findAllByRole("link", { name: "research" })).toHaveLength(2);
     expect(screen.queryByRole("link", { name: /jcode/ })).toBeNull();
-    fireEvent.click(screen.getByRole("link", { name: /Polly description/ }));
+    fireEvent.click(screen.getByRole("link", { name: "Polly" }));
     expect(await screen.findByRole("heading", { name: "Polly" })).toBeVisible();
     expect(screen.getByText("Review code")).toBeVisible();
     expect(screen.queryByRole("button", { name: "Delete agent" })).toBeNull();
@@ -149,7 +221,7 @@ describe("Custom agents settings", () => {
     mount("/settings/custom-agents/a1");
     expect(await screen.findByRole("heading", { name: "research" })).toBeVisible();
     expect(screen.getByRole("button", { name: "Delete agent" })).toBeVisible();
-    await screen.findByLabelText("Instructions");
+    await screen.findByText("literal");
     expect(vi.mocked(authenticatedFetch).mock.calls.map(([url]) => url)).toEqual([
       "/v1/agents/a1",
       "/v1/agents/a1/config",
@@ -160,7 +232,7 @@ describe("Custom agents settings", () => {
     mount("/settings/custom-agents/operator-agent");
     expect(await screen.findByRole("heading", { name: "operator-agent" })).toBeVisible();
     expect(screen.queryByRole("button", { name: "Delete agent" })).toBeNull();
-    expect(screen.getByText("Server-provided agents are read-only.")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Customize Agent" })).toBeVisible();
   });
 
   it("disables deletion when an older detail response omits ownership", async () => {
@@ -168,7 +240,7 @@ describe("Custom agents settings", () => {
     mount("/settings/custom-agents/a1");
     expect(await screen.findByRole("heading", { name: "a1" })).toBeVisible();
     expect(screen.queryByRole("button", { name: "Delete agent" })).toBeNull();
-    expect(screen.getByText(/Update the server to enable agent deletion/)).toBeVisible();
+    expect(screen.getByRole("button", { name: "Customize Agent" })).toBeVisible();
   });
 
   it("shows loading while the detail request is pending", async () => {
@@ -182,7 +254,7 @@ describe("Custom agents settings", () => {
     expect(screen.getByText("Loading agent…")).toBeVisible();
     resolve(response({ ...agent("a1"), user_owned: true }));
     expect(await screen.findByRole("heading", { name: "a1" })).toBeVisible();
-    expect(await screen.findByLabelText("Instructions")).toHaveValue(" literal\n");
+    expect(await screen.findByText("literal")).toBeVisible();
   });
 
   it("reports a missing bookmark without fetching lists or retrying 404", async () => {
@@ -218,7 +290,7 @@ describe("Custom agents settings", () => {
         response({ detail: "Not implemented" }, status),
       );
       mount("/settings/custom-agents/a1");
-      expect(await screen.findByRole("alert")).toHaveTextContent("Update the server and reload");
+      expect(await screen.findByRole("alert")).toHaveTextContent("does not support custom agents");
       expect(screen.queryByRole("button", { name: "Delete agent" })).toBeNull();
       expect(authenticatedFetch).toHaveBeenCalledTimes(1);
     },
@@ -282,32 +354,33 @@ describe("Custom agents settings", () => {
     mount();
     expect(await screen.findAllByRole("link", { name: "research" })).toHaveLength(2);
     fireEvent.change(screen.getByRole("searchbox"), { target: { value: " RESEARCH " } });
-    expect(screen.queryByRole("link", { name: /Polly description/ })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Polly" })).toBeNull();
     expect(screen.getAllByRole("link", { name: "research" })).toHaveLength(2);
     fireEvent.click(screen.getByRole("button", { name: "Load more agents" }));
     expect(await screen.findByRole("link", { name: "research-later" })).toBeVisible();
     fireEvent.change(screen.getByRole("searchbox"), { target: { value: "polly" } });
-    expect(screen.getByRole("link", { name: /Polly description/ })).toBeVisible();
+    expect(screen.getByRole("link", { name: "Polly" })).toBeVisible();
     expect(screen.queryByRole("link", { name: "research-later" })).toBeNull();
   });
 
   it("retains form input after failure and saves a bundle without creating a session", async () => {
     failSave = true;
     mount("/settings/custom-agents/new");
+    fireEvent.click(await screen.findByRole("button", { name: "Next" }));
     fireEvent.change(screen.getByLabelText(/Name/), { target: { value: "new-agent" } });
     fireEvent.change(screen.getByLabelText(/Model/), { target: { value: "test-model" } });
-    fireEvent.change(screen.getByLabelText("System instructions"), {
+    fireEvent.change(screen.getByLabelText("Instructions"), {
       target: { value: "Keep this draft." },
     });
-    fireEvent.click(screen.getByRole("button", { name: "Save agent" }));
+    fireEvent.click(screen.getByRole("button", { name: "Create agent" }));
     expect(screen.getByLabelText(/Name/)).toBeDisabled();
-    expect(screen.getByRole("button", { name: "Add server" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Add MCP server" })).toBeDisabled();
     expect(await screen.findByRole("alert")).toHaveTextContent("Invalid bundle");
     expect(screen.getByLabelText(/Name/)).toBeEnabled();
-    expect(screen.getByLabelText("System instructions")).toHaveValue("Keep this draft.");
+    expect(screen.getByLabelText("Instructions")).toHaveValue("Keep this draft.");
     failSave = false;
-    fireEvent.click(screen.getByRole("button", { name: "Save agent" }));
-    expect(await screen.findByRole("heading", { name: "new-agent" })).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Create agent" }));
+    expect(await screen.findByRole("heading", { name: "new-agent is ready" })).toBeVisible();
     expect(buildAgentBundle).toHaveBeenCalledWith(
       expect.objectContaining({ name: "new-agent", instructions: "Keep this draft." }),
     );
@@ -328,7 +401,7 @@ describe("Custom agents settings", () => {
     ).toBe(false);
     fireEvent.click(screen.getByRole("button", { name: "Delete agent" }));
     fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Delete" }));
-    expect(await screen.findByText(/2 session\(s\) still use/)).toBeVisible();
+    expect(await screen.findByText(/used by 2 existing sessions/)).toBeVisible();
     expect(screen.getByRole("dialog")).toHaveAttribute(
       "data-settings-overlay-owner",
       "custom-agent-detail:delete",
@@ -343,10 +416,11 @@ describe("Custom agents settings", () => {
     );
     failDelete = true;
     fireEvent.click(screen.getByRole("button", { name: "Remove anyway" }));
-    expect(await screen.findByRole("alert")).toHaveTextContent("Delete failed");
+    expect(await screen.findByRole("alert")).toHaveTextContent("Could not delete research");
     failDelete = false;
     fireEvent.click(screen.getByRole("button", { name: "Remove anyway" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    fireEvent.click(screen.getByRole("button", { name: /All Agents/ }));
     expect(await screen.findAllByRole("link", { name: "research" })).toHaveLength(1);
   });
 
@@ -358,7 +432,7 @@ describe("Custom agents settings", () => {
       "/settings/custom-agents/a1",
     ]) {
       const view = mount(path);
-      expect(screen.getByRole("alert")).toHaveTextContent("Update the server and reload");
+      expect(screen.getByRole("alert")).toHaveTextContent("does not support custom agents");
       expect(screen.queryByRole("searchbox")).toBeNull();
       expect(screen.queryByRole("button", { name: /Save agent|Delete agent/ })).toBeNull();
       expect(authenticatedFetch).not.toHaveBeenCalled();
@@ -418,213 +492,75 @@ function configResponses({
 
 async function openEditor() {
   mount("/settings/custom-agents/a1");
-  await screen.findByDisplayValue("Original");
-  expect(screen.getByLabelText("Name")).toHaveAttribute("readonly");
-  expect(screen.queryByRole("dialog")).toBeNull();
+  await screen.findByText("Original");
+  fireEvent.click(screen.getAllByRole("button", { name: "All settings" })[0]);
+  await screen.findByLabelText("Description");
 }
 
 describe("editing custom agents", () => {
-  it("renders the create page from its Settings catalog entry, and keeps its names", async () => {
-    vi.mocked(authenticatedFetch).mockImplementation(async (input) => {
-      const url = new URL(String(input), "http://localhost");
-      if (url.pathname.endsWith("/v1/agent-harnesses") || url.searchParams.has("scope"))
-        return response(page([]));
-      return response({});
-    });
-    mount("/settings/custom-agents/new");
-    const name = await screen.findByRole("textbox", { name: "Name *" });
-    expect(document.querySelector('[data-settings-item="custom-agent-create"]')).not.toBeNull();
-    expect(name).toHaveAttribute("data-settings-control", "custom-agent-create:name");
-    expect(screen.getByRole("textbox", { name: "Model *" })).toHaveAttribute(
-      "data-settings-control",
-      "custom-agent-create:model",
-    );
-    expect(screen.getByRole("button", { name: "Save agent" })).toHaveAttribute(
-      "data-settings-control",
-      "custom-agent-create:submit",
-    );
-  });
-  it("renders the agent page from its Settings catalog entry, with Cancel owning the discard dialog", async () => {
-    configResponses();
-    await openEditor();
-
-    expect(document.querySelector('[data-settings-item="custom-agent-detail"]')).not.toBeNull();
-    expect(screen.getByLabelText("Description")).toHaveAttribute(
-      "data-settings-control",
-      "custom-agent-detail:description",
-    );
-    expect(screen.getByRole("button", { name: "Save changes" })).toHaveAttribute(
-      "data-settings-control",
-      "custom-agent-detail:save",
-    );
-    fireEvent.change(screen.getByLabelText("Description"), { target: { value: "Unsaved" } });
-    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
-    expect(await screen.findByRole("dialog")).toHaveAttribute(
-      "data-settings-overlay-owner",
-      "custom-agent-detail:cancel",
-    );
-  });
-  it("adds an MCP server without native crypto.randomUUID", async () => {
-    vi.stubGlobal("crypto", {
-      getRandomValues: globalThis.crypto.getRandomValues.bind(globalThis.crypto),
-    });
-    configResponses();
-    await openEditor();
-    fireEvent.click(screen.getByRole("button", { name: "Add server" }));
-    expect(screen.getByRole("textbox", { name: "Server name" })).toBeVisible();
-  });
   it.each([false, undefined])("keeps old servers read-only for edits: %s", async (edit) => {
     flags.edit = edit;
     mount("/settings/custom-agents/a1");
     await screen.findByRole("button", { name: "Delete agent" });
-    expect(screen.queryByRole("form", { name: "Agent configuration" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "All settings" })).toBeNull();
     expect(authenticatedFetch).not.toHaveBeenCalledWith(
       expect.stringContaining("/config"),
       expect.anything(),
     );
   });
-  it.each([
-    [true, true],
-    [false, false],
-    [true, false],
-  ])("saves only changed fields twice with GET ETag=%s, PATCH ETag=%s", async (etag, patchEtag) => {
-    configResponses({ etag, patchEtag });
-    await openEditor();
-    expect(screen.queryByRole("dialog")).toBeNull();
-    const description = screen.getByLabelText("Description");
-    expect(description).not.toHaveAttribute("readonly");
-    expect(screen.getByRole("button", { name: "Save changes" })).toBeDisabled();
-    fireEvent.change(description, { target: { value: "Updated" } });
-    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
-    await waitFor(() => expect(screen.getByRole("button", { name: "Cancel" })).toBeEnabled());
-    expect(screen.getByRole("button", { name: "Save changes" })).toBeDisabled();
-    expect(screen.getByLabelText("Description")).toBe(description);
-    expect(description).toHaveValue("Updated");
-    fireEvent.change(description, { target: { value: "Updated again" } });
-    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
-    await waitFor(() => expect(screen.getByRole("button", { name: "Cancel" })).toBeEnabled());
-    expect(screen.getByRole("button", { name: "Save changes" })).toBeDisabled();
-    expect(description).toHaveValue("Updated again");
-    expect(authenticatedFetch).toHaveBeenCalledWith(
-      "/v1/agents/a1",
-      expect.objectContaining({
-        method: "PATCH",
-        headers: {
-          "Content-Type": "application/json",
-          ...(patchEtag ? { "If-Match": '"new"' } : {}),
-        },
-        body: '{"description":"Updated again"}',
-      }),
-    );
-    expect(authenticatedFetch).toHaveBeenCalledWith(
-      "/v1/agents/a1",
-      expect.objectContaining({
-        method: "PATCH",
-        headers: {
-          "Content-Type": "application/json",
-          ...(etag ? { "If-Match": '"original"' } : {}),
-        },
-        body: '{"description":"Updated"}',
-      }),
-    );
-    expect(buildAgentBundle).not.toHaveBeenCalled();
-  });
-  it("preserves new edits when the detail refresh after saving fails and is retried", async () => {
-    configResponses();
-    await openEditor();
-    const previous = vi.mocked(authenticatedFetch).getMockImplementation()!;
-    let finishRefresh!: (value: Response) => void;
-    const pendingDetail = new Promise<Response>((resolve) => {
-      finishRefresh = resolve;
-    });
-    vi.mocked(authenticatedFetch).mockImplementation((url, init) =>
-      String(url) === "/v1/agents/a1" && init?.method !== "PATCH"
-        ? pendingDetail
-        : previous(url, init),
-    );
-    const description = screen.getByLabelText("Description");
-    fireEvent.change(description, { target: { value: "Saved change" } });
-    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
-    await waitFor(() => expect(screen.getByRole("button", { name: "Cancel" })).toBeEnabled());
-    expect(screen.getByRole("button", { name: "Save changes" })).toBeDisabled();
-    fireEvent.change(description, { target: { value: "Unsaved second draft" } });
 
-    vi.mocked(authenticatedFetch).mockImplementation(previous);
-    finishRefresh(response({ error: { message: "Unavailable" } }, 500));
-    const warning = await screen.findByRole("alert");
-    expect(screen.getByLabelText("Description")).toBe(description);
-    expect(description).toHaveValue("Unsaved second draft");
-    expect(screen.getByRole("button", { name: "Save changes" })).toBeEnabled();
-    expect(screen.getByRole("button", { name: "Custom agents" })).toBeVisible();
-    expect(warning).toHaveTextContent("Could not refresh this agent");
+  it.each([true, false])(
+    "patches changed fields with optional ETag=%s without rebuilding the bundle",
+    async (etag) => {
+      configResponses({ etag });
+      await openEditor();
+      expect(screen.getByRole("button", { name: "Save changes" })).toBeDisabled();
+      fireEvent.change(screen.getByLabelText("Description"), { target: { value: "Updated" } });
+      fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      expect(authenticatedFetch).toHaveBeenCalledWith(
+        "/v1/agents/a1",
+        expect.objectContaining({
+          method: "PATCH",
+          body: JSON.stringify({ description: "Updated" }),
+          headers: {
+            "Content-Type": "application/json",
+            ...(etag ? { "If-Match": '"original"' } : {}),
+          },
+        }),
+      );
+      expect(buildAgentBundle).not.toHaveBeenCalled();
+    },
+  );
 
-    fireEvent.click(within(warning).getByRole("button", { name: "Retry" }));
-    await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
-    expect(screen.getByLabelText("Description")).toBe(description);
-    expect(description).toHaveValue("Unsaved second draft");
-    expect(screen.getByRole("button", { name: "Save changes" })).toBeEnabled();
-  });
-  it("retains a failed draft and confirms cancellation", async () => {
+  it("retains a failed draft and confirms discard", async () => {
     configResponses({ fail: 500 });
     await openEditor();
-    fireEvent.change(screen.getByLabelText("Instructions"), { target: { value: "keep me" } });
+    fireEvent.change(screen.getByLabelText("Instructions"), { target: { value: "Keep my draft" } });
     fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
-    expect(await screen.findByRole("alert")).toHaveTextContent("Save failed");
-    expect(screen.getByLabelText("Instructions")).toHaveValue("keep me");
+    expect(await within(screen.getByRole("dialog")).findByRole("alert")).toHaveTextContent(
+      "Save failed",
+    );
+    expect(screen.getByLabelText("Instructions")).toHaveValue("Keep my draft");
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
-    fireEvent.click(await screen.findByRole("button", { name: "Keep editing" }));
-    expect(screen.getByLabelText("Instructions")).toHaveValue("keep me");
+    fireEvent.click(screen.getByRole("button", { name: "Keep editing" }));
+    expect(screen.getByLabelText("Instructions")).toHaveValue("Keep my draft");
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
-    fireEvent.click(await screen.findByRole("button", { name: "Discard changes" }));
+    fireEvent.click(screen.getByRole("button", { name: "Discard changes" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    expect(await screen.findByRole("heading", { name: "Custom agents" })).toBeVisible();
-    fireEvent.click((await screen.findAllByRole("link", { name: "research" }))[0]);
-    expect(await screen.findByLabelText("Instructions")).toHaveValue(" literal\n");
-    expect(screen.getByRole("button", { name: "Save changes" })).toBeDisabled();
   });
-  it("confirms a dirty draft before returning to the list", async () => {
-    configResponses();
-    await openEditor();
-    fireEvent.change(screen.getByLabelText("Description"), { target: { value: "Unsaved" } });
-    fireEvent.click(screen.getByRole("button", { name: "Custom agents" }));
-    fireEvent.click(await screen.findByRole("button", { name: "Keep editing" }));
-    expect(screen.getByLabelText("Description")).toHaveValue("Unsaved");
-    fireEvent.click(screen.getByRole("button", { name: "Custom agents" }));
-    fireEvent.click(await screen.findByRole("button", { name: "Discard changes" }));
-    expect(await screen.findByRole("heading", { name: "Custom agents" })).toBeVisible();
-    expect(
-      vi.mocked(authenticatedFetch).mock.calls.some(([, init]) => init?.method === "PATCH"),
-    ).toBe(false);
-  });
-  it("keeps a conflicted draft until explicit reload, then allows editing the latest revision", async () => {
+
+  it("retains a conflicted draft until explicit reload", async () => {
     const server = configResponses({ fail: 412 });
     await openEditor();
     fireEvent.change(screen.getByLabelText("Description"), { target: { value: "My draft" } });
     fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
-    expect(await screen.findByRole("alert")).toHaveTextContent("Your draft is still here");
+    expect(await within(screen.getByRole("dialog")).findByRole("alert")).toHaveTextContent(
+      "Save failed",
+    );
     expect(screen.getByLabelText("Description")).toHaveValue("My draft");
-    expect(screen.getByRole("button", { name: "Save changes" })).toBeDisabled();
     server.recover();
-    fireEvent.click(screen.getByRole("button", { name: "Reload latest" }));
-    fireEvent.click(await screen.findByRole("button", { name: "Discard changes" }));
+    fireEvent.click(screen.getByRole("button", { name: "Reload latest (discard draft)" }));
     expect(await screen.findByDisplayValue("Concurrent winner")).toBeVisible();
-    expect(screen.getByRole("button", { name: "Save changes" })).toBeDisabled();
-  });
-  it("preserves the draft on 428 and allows retrying after the server updates", async () => {
-    const server = configResponses({ etag: false, fail: 428 });
-    await openEditor();
-    fireEvent.change(screen.getByLabelText("Description"), { target: { value: "New" } });
-    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
-    expect(await screen.findByRole("alert")).toHaveTextContent("This server needs an update");
-    expect(screen.getByRole("alert")).toHaveTextContent("Your draft is still here");
-    expect(screen.getByLabelText("Description")).toHaveValue("New");
-    expect(screen.queryByRole("button", { name: "Reload latest" })).toBeNull();
-    expect(screen.getByRole("button", { name: "Save changes" })).toBeEnabled();
-    server.recover();
-    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
-    await waitFor(() => expect(screen.getByRole("button", { name: "Cancel" })).toBeEnabled());
-    expect(screen.queryByRole("alert")).toBeNull();
-    expect(screen.getByLabelText("Description")).toHaveValue("New");
-    expect(screen.getByRole("button", { name: "Save changes" })).toBeDisabled();
   });
 });

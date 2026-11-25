@@ -1628,9 +1628,7 @@ export function AgentHarnessPicker({
       const key = nativeCodingAgentForAvailableAgent(agent)?.iconKind ?? "";
       const isConfiguredOnHost = host?.configured_harnesses?.[agent.harness ?? ""] === true;
       const primary =
-        PRIMARY_HARNESS_ORDER.includes(key) ||
-        agent.id === promotedHarnessId ||
-        isConfiguredOnHost;
+        PRIMARY_HARNESS_ORDER.includes(key) || agent.id === promotedHarnessId || isConfiguredOnHost;
       // Unavailable primaries demote to "Other..." — the main list stays
       // launch-ready; the selected harness always keeps its slot.
       if (primary && (selected || !unavailable)) {
@@ -3614,9 +3612,9 @@ function NewChatLandingContent({
               agentList.some((agent) => agent.id === cachedPickerOptions?.agent.id)
             ? cachedPickerOptions!.agent.id
             : (assignedAgentId ??
-                agentList.find((agent) => agent.name === curation.defaultAgentName)?.id ??
-                agentList[0]?.id ??
-                null);
+              agentList.find((agent) => agent.name === curation.defaultAgentName)?.id ??
+              agentList[0]?.id ??
+              null);
   const effectiveAgentId = agentExplicitlySelectedRef.current
     ? (automaticHarnessFallback?.candidate?.value.id ?? defaultEffectiveAgentId)
     : (assignedAgentId ?? automaticHarnessFallback?.candidate?.value.id ?? defaultEffectiveAgentId);
@@ -3673,12 +3671,14 @@ function NewChatLandingContent({
   } = useHostModelOptions(selectedHostId, "codex-native", canLoadHostModels("codex-native"), {
     poll: selectedNativeHarness === "codex-native",
   });
-  const {
-    data: hostAgyModelOptions,
-    isLoading: hostAgyModelsLoading,
-  } = useHostModelOptions(selectedHostId, "antigravity-native", canLoadHostModels("antigravity-native"), {
-    poll: selectedNativeHarness === "antigravity-native",
-  });
+  const { data: hostAgyModelOptions, isLoading: hostAgyModelsLoading } = useHostModelOptions(
+    selectedHostId,
+    "antigravity-native",
+    canLoadHostModels("antigravity-native"),
+    {
+      poll: selectedNativeHarness === "antigravity-native",
+    },
+  );
   const { data: hostPiModelOptions, isLoading: hostPiModelsLoading } = useHostModelOptions(
     selectedHostId,
     "pi-native",
@@ -3689,12 +3689,9 @@ function NewChatLandingContent({
     data: hostOpencodeModelOptions,
     isLoading: hostOpencodeModelsLoading,
     error: hostOpencodeModelsError,
-  } = useHostModelOptions(
-    selectedHostId,
-    "opencode-native",
-    canLoadHostModels("opencode-native"),
-    { poll: selectedNativeHarness === "opencode-native" },
-  );
+  } = useHostModelOptions(selectedHostId, "opencode-native", canLoadHostModels("opencode-native"), {
+    poll: selectedNativeHarness === "opencode-native",
+  });
   // Keep this host's cached choices while requests wait for readiness.
   // A fetched catalog, including an empty one, takes precedence.
   const cachedHostModels =
@@ -4037,16 +4034,18 @@ function NewChatLandingContent({
     if (supportsModelPicker && !supportsPermissionMode) {
       const isAgy = selectedNativeHarness === "antigravity-native";
       const isOpencode = selectedNativeHarness === "opencode-native";
-      const modelList = isAgy ? agyModelOptions : isOpencode ? opencodeModelOptions : piModelOptions;
+      const modelList = isAgy
+        ? agyModelOptions
+        : isOpencode
+          ? opencodeModelOptions
+          : piModelOptions;
       const pickedRow = modelList.find((model) => model.id === pickedModel);
       const modelValue =
-        (pickedRow ? nativeModelLabel(pickedRow) : null) ??
-        defaultModelLabel(modelList);
+        (pickedRow ? nativeModelLabel(pickedRow) : null) ?? defaultModelLabel(modelList);
       const thinkingLevelValue = normalizeEffortLabel(pickedEffort);
-      const skipValue =
-        supportsAgySkipPermissions
-          ? (AGY_NATIVE_SKIP_MODES.find((m) => m.value === agySkipMode)?.label ?? agySkipMode)
-          : null;
+      const skipValue = supportsAgySkipPermissions
+        ? (AGY_NATIVE_SKIP_MODES.find((m) => m.value === agySkipMode)?.label ?? agySkipMode)
+        : null;
       return [
         { label: "Model", value: modelValue },
         ...(skipValue ? [{ label: "Permission mode", value: skipValue }] : []),
@@ -4163,7 +4162,7 @@ function NewChatLandingContent({
     codexModelOptions,
     piModelOptions,
     agyModelOptions,
-    userExec,
+    opencodeModelOptions,
     pickedEffort,
     permissionMode,
     approvalMode,
@@ -4931,7 +4930,9 @@ function NewChatLandingContent({
       // also drops any model/effort left in the shared state (e.g. seeded for
       // Claude Code before the harness switch).
       const userAssignedCodexModel =
-        !userPickedModelRef.current && userExec?.default_model && codexModelOptions.some((m) => m.id === userExec.default_model)
+        !userPickedModelRef.current &&
+        userExec?.default_model &&
+        codexModelOptions.some((m) => m.id === userExec.default_model)
           ? userExec.default_model
           : null;
       const seededCodexModel =
@@ -4999,7 +5000,9 @@ function NewChatLandingContent({
         stored.model != null &&
         opencodeModelOptions.some((m) => m.id === stored.model)
           ? stored.model
-          : (opencodeModelOptions.find((m) => m.isDefault)?.id ?? opencodeModelOptions[0]?.id ?? ""));
+          : (opencodeModelOptions.find((m) => m.isDefault)?.id ??
+            opencodeModelOptions[0]?.id ??
+            ""));
       setPickedModel(seededOpencodeModel);
     }
     // Reseed on harness, host-catalog, and async project model/effort or

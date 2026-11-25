@@ -160,6 +160,8 @@ export function rankMentionEntries<T extends { name: string; type: string }>(
 
 /** Another Omnigent session tagged through the composer's ``@`` menu. */
 export interface SessionMention {
+  /** Optional display avatar for registered agent choices. */
+  avatar?: string;
   /** Session id the agent passes to the ``sys_session_*`` tools. */
   id: string;
   /** Display title; ``"Untitled session"`` when the session has none. */

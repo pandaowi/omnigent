@@ -10,6 +10,8 @@ import {
   PlusIcon,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { isAgentMention } from "@/lib/agentMentions";
+import { AgentAvatar } from "@/components/AgentAvatar";
 import { MobileMenuGlassSurface } from "./MobileMenuGlassSurface";
 import type { WorkspaceFile } from "@/hooks/useWorkspaceChangedFiles";
 import type { SessionMenuView } from "@/hooks/useMentionBrowser";
@@ -32,6 +34,8 @@ interface FileMentionMenuProps {
    * instead of appearing dead while ``entries`` is transiently empty.
    */
   loading?: boolean;
+  agentsLoading?: boolean;
+  agentsError?: boolean;
   /** Open (drill into) a folder by its workspace-relative path. */
   onOpenDir: (path: string) => void;
   /** Attach a file (isDir=false) or whole folder (isDir=true) as a unit. */
@@ -80,6 +84,8 @@ export function FileMentionMenu({
   activeIndex,
   entries,
   loading = false,
+  agentsLoading = false,
+  agentsError = false,
   onOpenDir,
   onAttach,
   sessionMenu,
@@ -93,7 +99,16 @@ export function FileMentionMenu({
   const sessions = sessionMenu?.rows ?? [];
   const category = sessionMenu?.category ?? null;
   const level = sessionMenu?.level ?? null;
-  if (entries.length === 0 && sessions.length === 0 && !category && !level && !loading) return null;
+  if (
+    entries.length === 0 &&
+    sessions.length === 0 &&
+    !category &&
+    !level &&
+    !loading &&
+    !agentsLoading &&
+    !agentsError
+  )
+    return null;
   const sessionOffset = category ? 1 : 0;
   const fileOffset = sessionOffset + sessions.length;
   const showFiles = level === null && (entries.length > 0 || loading);
@@ -139,41 +154,60 @@ export function FileMentionMenu({
               <ChevronRightIcon className="size-3.5 shrink-0 text-muted-foreground" />
             </button>
           )}
+          {level === null && agentsLoading && (
+            <p className="px-1.5 py-2 text-ui text-muted-foreground">Loading agents…</p>
+          )}
+          {level === null && agentsError && (
+            <p role="status" className="px-1.5 py-2 text-ui text-muted-foreground">
+              Could not load agents. Close and reopen @ to retry.
+            </p>
+          )}
           {sessions.length > 0 && (
             <>
               {level === null && (
                 <div className="px-1.5 py-1 text-sm font-medium text-muted-foreground">
-                  Sessions
+                  {sessions.some(isAgentMention) ? "Agents" : "Sessions"}
                 </div>
               )}
               {sessions.map((session, sessionIndex) => {
                 const i = sessionOffset + sessionIndex;
                 return (
-                  <button
-                    key={`session:${session.id}`}
-                    type="button"
-                    role="option"
-                    aria-selected={i === activeIndex}
-                    data-testid={`session-mention-item-${sessionIndex}`}
-                    data-active={i === activeIndex ? "true" : undefined}
-                    // preventDefault keeps the textarea focused while clicking.
-                    onMouseDown={(e) => e.preventDefault()}
-                    onClick={() => onAttachSession?.(session)}
-                    title={`Tag ${session.isSubagent ? "subagent" : "session"} ${session.title}`}
-                    className={cn(ROW_CLASS, i === activeIndex && ACTIVE_ROW_CLASS)}
-                  >
-                    {session.isSubagent ? (
-                      <BotIcon className={ROW_ICON_CLASS} />
-                    ) : (
-                      <MessageSquareIcon className={ROW_ICON_CLASS} />
-                    )}
-                    <span className="min-w-0 flex-1 truncate">
-                      <MatchHighlight text={session.title} query={query} />
-                    </span>
-                    {session.isSubagent && (
-                      <span className="shrink-0 text-[10px] text-muted-foreground">subagent</span>
-                    )}
-                  </button>
+                  <div key={session.id}>
+                    {!isAgentMention(session) &&
+                      sessionIndex > 0 &&
+                      isAgentMention(sessions[sessionIndex - 1]) && (
+                        <div className="px-1.5 py-1 text-sm font-medium text-muted-foreground">
+                          Sessions
+                        </div>
+                      )}
+                    <button
+                      key={`session:${session.id}`}
+                      type="button"
+                      role="option"
+                      aria-selected={i === activeIndex}
+                      data-testid={`session-mention-item-${sessionIndex}`}
+                      data-active={i === activeIndex ? "true" : undefined}
+                      // preventDefault keeps the textarea focused while clicking.
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => onAttachSession?.(session)}
+                      title={`Tag ${isAgentMention(session) ? "agent" : session.isSubagent ? "subagent" : "session"} ${session.title}`}
+                      className={cn(ROW_CLASS, i === activeIndex && ACTIVE_ROW_CLASS)}
+                    >
+                      {isAgentMention(session) ? (
+                        <AgentAvatar avatar={session.avatar} className="size-3.5 shrink-0" />
+                      ) : session.isSubagent ? (
+                        <BotIcon className={ROW_ICON_CLASS} />
+                      ) : (
+                        <MessageSquareIcon className={ROW_ICON_CLASS} />
+                      )}
+                      <span className="min-w-0 flex-1 truncate">
+                        <MatchHighlight text={session.title} query={query} />
+                      </span>
+                      {session.isSubagent && (
+                        <span className="shrink-0 text-[10px] text-muted-foreground">subagent</span>
+                      )}
+                    </button>
+                  </div>
                 );
               })}
             </>

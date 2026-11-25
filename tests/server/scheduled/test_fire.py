@@ -1933,7 +1933,14 @@ async def test_no_workspace_resolved_host_launches_with_canonical_home(
     # The default-workspace resolution is a host.stat round-trip; stub it to the
     # canonical home path the host would return so the fire path is exercised
     # without a live host tunnel.
-    async def _fake_resolve(deps: Any, host_id: str) -> str:
+    async def _fake_resolve(
+        deps: Any,
+        host_id: str,
+        *,
+        user_id: str | None,
+        task_name: str | None,
+    ) -> str:
+        assert user_id == "alice@example.com"
         assert host_id == "host_9"
         return "/home/alice"
 
@@ -1976,7 +1983,14 @@ async def test_pinned_host_no_workspace_defaults_to_host_home(
     async def _launch(conv: Any, task: Any) -> None:
         launched.append((conv, task))
 
-    async def _fake_resolve(deps: Any, host_id: str) -> str:
+    async def _fake_resolve(
+        deps: Any,
+        host_id: str,
+        *,
+        user_id: str | None,
+        task_name: str | None,
+    ) -> str:
+        assert user_id == "alice@example.com"
         # Defaulting runs against the PINNED host, not a re-resolved one.
         assert host_id == "host_pinned"
         return "/home/alice"
@@ -2061,7 +2075,13 @@ async def test_no_workspace_unresolvable_home_records_failed(
         rows={"task_1": _task(user_id="alice@example.com", host_id=None, workspace=None)}
     )
 
-    async def _boom(deps: Any, host_id: str) -> str:
+    async def _boom(
+        deps: Any,
+        host_id: str,
+        *,
+        user_id: str | None,
+        task_name: str | None,
+    ) -> str:
         raise fire_mod._CannotLaunchScheduledFire(
             "home dir unresolved", error_code="default_workspace_unresolved"
         )
@@ -2098,7 +2118,14 @@ async def test_defaulted_workspace_is_boundary_validated(
         rows={"task_1": _task(user_id="alice@example.com", host_id=None, workspace=None)}
     )
 
-    async def _fake_resolve(deps: Any, host_id: str) -> str:
+    async def _fake_resolve(
+        deps: Any,
+        host_id: str,
+        *,
+        user_id: str | None,
+        task_name: str | None,
+    ) -> str:
+        assert user_id == "alice@example.com"
         return "/home/alice"
 
     seen: dict[str, Any] = {}

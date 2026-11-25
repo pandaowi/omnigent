@@ -203,6 +203,13 @@ def require_user_agent_visible(agent: Any, user_id: str | None) -> None:
     # Single-user schedules store the local owner as None; installs stamp "local".
     if user_id is None and local_single_user_enabled():
         user_id = RESERVED_USER_LOCAL
+    from omnigent.server.agent_divisions import division_agent_access
+
+    managed, allowed = division_agent_access(agent, user_id)
+    if managed:
+        if allowed:
+            return
+        raise OmnigentError(f"Agent not found: {agent.id!r}", code=ErrorCode.NOT_FOUND)
     if not agent.operator_authored and agent.session_id is None and agent.created_by != user_id:
         raise OmnigentError(f"Agent not found: {agent.id!r}", code=ErrorCode.NOT_FOUND)
 
@@ -223,6 +230,10 @@ async def validate_session_agent(
             code=ErrorCode.NOT_FOUND,
         )
     require_user_agent_visible(agent, user_id)
+    from omnigent.server.agent_divisions import division_agent_access
+
+    if division_agent_access(agent, user_id)[1]:
+        return agent
 
     # Binding a session-scoped agent into a new session shares its mutable agent
     # row, so the caller needs EDIT on the owning session. READ would let a

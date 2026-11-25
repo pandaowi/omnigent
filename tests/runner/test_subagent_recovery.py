@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from typing import Any
@@ -29,6 +29,7 @@ def _isolated_work_registries(monkeypatch: pytest.MonkeyPatch) -> None:
     for name in (
         "_subagent_work_by_child",
         "_subagent_work_by_parent",
+        "_child_session_parents",
         "_session_inboxes_ref",
         "_subagent_recovery_locks",
         "_in_flight_send_locks",
@@ -59,7 +60,10 @@ class _RecoveryHarness:
 
 
 @asynccontextmanager
-async def _recovery_harness(handler: _ResponseHandler) -> AsyncIterator[_RecoveryHarness]:
+async def _recovery_harness(
+    handler: _ResponseHandler,
+    snapshot_reader: Callable[[str], Coroutine[Any, Any, Any]] | None = None,
+) -> AsyncIterator[_RecoveryHarness]:
     """Keep recovery real while replacing the remote sessions API with HTTP fixtures."""
     app = FastAPI()
     wakes: list[tuple[str, str]] = []
@@ -81,7 +85,7 @@ async def _recovery_harness(handler: _ResponseHandler) -> AsyncIterator[_Recover
             _background_tasks=background_tasks,
             _schedule_subagent_wake=schedule_wake,
             _session_inboxes=subagent_work._session_inboxes_ref,
-            _session_snapshot=unexpected_snapshot,
+            _session_snapshot=snapshot_reader or unexpected_snapshot,
             _session_sub_agent_names={},
             _subagent_recovery_tasks=recovery_tasks,
             server_client=server_client,
@@ -526,3 +530,36 @@ async def test_stale_server_dispatch_cannot_finish_a_newer_waiting_turn() -> Non
         assert entry.status == "waiting"
         assert entry.work_id == "dispatch-newer"
         assert entry.output is None
+
+
+@pytest.mark.asyncio
+async def test_user_invited_child_delivers_results_to_parent_inbox_once() -> None:
+    from types import SimpleNamespace
+
+    async def snapshot(session_id: str) -> Any:
+        assert session_id == _CHILD
+        return SimpleNamespace(
+            parent_session_id=_PARENT,
+            sub_agent_name=None,
+            agent_name="reviewer",
+            wrapper_label=None,
+        )
+
+    def remote(request: httpx.Request) -> httpx.Response:
+        raise AssertionError(f"unexpected request: {request.url}")
+
+    async with _recovery_harness(remote, snapshot) as harness:
+        subagent_work._session_inboxes_ref[_PARENT] = asyncio.Queue()
+        entry = await harness.recovery.ensure_subagent_work_entry(_CHILD)
+        assert entry is not None and entry.parent_session_id == _PARENT
+        assert subagent_work._child_session_parents[_CHILD].parent_id == _PARENT
+        result = subagent_work.mark_subagent_work_terminal(
+            _CHILD, status="completed", output="Review complete", confirmed_completion=True
+        )
+        assert result.delivered_now
+        assert "Review complete" in str(harness.drain())
+        repeated = subagent_work.mark_subagent_work_terminal(
+            _CHILD, status="completed", output="Review complete", confirmed_completion=True
+        )
+        assert not repeated.delivered_now
+        assert harness.drain() == []

@@ -425,6 +425,44 @@ async def test_admin_list_users(
     assert _ADMIN_USERNAME in user_ids
 
 
+async def test_supervisor_directory_scopes_membership_metadata(
+    client: httpx.AsyncClient,
+    tmp_path: Path,
+) -> None:
+    from omnigent.server.accounts_store import SqlAlchemyAccountStore
+    from omnigent.server.organization_store import get_organization_store
+    from omnigent.server.passwords import hash_password
+
+    db_uri = f"sqlite:///{tmp_path}/test.db"
+    accounts = SqlAlchemyAccountStore(db_uri)
+    password = "member-password-123"
+    for user_id in ("lead", "shared", "outsider"):
+        accounts.create_user_with_password(user_id, hash_password(password))
+    organizations = get_organization_store(db_uri)
+    engineering = organizations.create_organization("Engineering", _ADMIN_USERNAME)["id"]
+    finance = organizations.create_organization("Finance", _ADMIN_USERNAME)["id"]
+    organizations.add_org_member(engineering, "lead", "supervisor")
+    organizations.add_org_member(engineering, "shared", "member")
+    organizations.add_org_member(finance, "shared", "supervisor")
+    organizations.add_org_member(finance, "outsider", "member")
+
+    cookies = await _login(client, "lead", password)
+    response = await client.get("/auth/users", headers=_cookie_header(cookies))
+    assert response.status_code == 200
+    visible = {user["id"]: user for user in response.json()["users"]}
+    assert set(visible) == {"lead", "shared"}
+    assert visible["shared"]["organizations"] == [
+        {"id": engineering, "name": "Engineering", "role": "member"}
+    ]
+
+    cookies = await _login(client, _ADMIN_USERNAME, _ADMIN_PASSWORD)
+    response = await client.get("/auth/users", headers=_cookie_header(cookies))
+    assert response.status_code == 200
+    visible = {user["id"]: user for user in response.json()["users"]}
+    assert set(visible) == {_ADMIN_USERNAME, "lead", "shared", "outsider"}
+    assert {org["id"] for org in visible["shared"]["organizations"]} == {engineering, finance}
+
+
 async def test_non_admin_cannot_list_users(
     client: httpx.AsyncClient,
 ) -> None:

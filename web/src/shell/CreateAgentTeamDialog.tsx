@@ -43,7 +43,10 @@ export interface TeamMemberRole {
 
 const AGENT_NAME_PATTERN = /^[a-zA-Z0-9_-]+$/;
 
-const HARNESS_FALLBACK_MODELS: Record<string, { id: string; displayName: string; isDefault?: boolean }[]> = {
+const HARNESS_FALLBACK_MODELS: Record<
+  string,
+  { id: string; displayName: string; isDefault?: boolean }[]
+> = {
   codex: [
     { id: "gpt-5.6-sol", displayName: "GPT 5.6 Sol", isDefault: true },
     { id: "gpt-5.6-terra", displayName: "GPT 5.6 Terra" },
@@ -169,10 +172,11 @@ function HostModelPicker({
         setIsCustom(false);
       }
     }
-  }, [availableModels, harness]);
+  }, [availableModels, harness, model, setModel]);
 
   const isKnownModel = availableModels.some((m) => m.id === model);
-  const showCustomInput = isCustom || (Boolean(model) && !isKnownModel && availableModels.length > 0);
+  const showCustomInput =
+    isCustom || (Boolean(model) && !isKnownModel && availableModels.length > 0);
 
   return (
     <div className="flex flex-col gap-1 min-w-0">
@@ -274,21 +278,25 @@ const PRESET_TEAMS: {
   {
     title: "Full-Stack Squad",
     icon: Code2Icon,
-    description: "Standard end-to-end engineering squad with architecture, implementation, and review.",
+    description:
+      "Standard end-to-end engineering squad with architecture, implementation, and review.",
     roles: [
       {
         roleName: "Architect & Planner",
-        focus: "Analyze requirements, design modular architecture, author specifications, and break down tasks.",
+        focus:
+          "Analyze requirements, design modular architecture, author specifications, and break down tasks.",
         harness: "codex",
       },
       {
         roleName: "Core Developer",
-        focus: "Write clean production code, implement features, integrate endpoints, and run local test suites.",
+        focus:
+          "Write clean production code, implement features, integrate endpoints, and run local test suites.",
         harness: "opencode",
       },
       {
         roleName: "Code Reviewer & QA",
-        focus: "Audit code diffs, verify security best practices, review test coverage, and inspect edge cases.",
+        focus:
+          "Audit code diffs, verify security best practices, review test coverage, and inspect edge cases.",
         harness: "claude-native",
       },
     ],
@@ -296,21 +304,25 @@ const PRESET_TEAMS: {
   {
     title: "Security & Refactor",
     icon: ShieldCheckIcon,
-    description: "Specialized in auditing vulnerabilities, code hygiene, and defensive refactoring.",
+    description:
+      "Specialized in auditing vulnerabilities, code hygiene, and defensive refactoring.",
     roles: [
       {
         roleName: "Security Auditor",
-        focus: "Scan codebase for CVEs, permission bypasses, input validation flaws, and unsafe data flows.",
+        focus:
+          "Scan codebase for CVEs, permission bypasses, input validation flaws, and unsafe data flows.",
         harness: "codex",
       },
       {
         roleName: "Refactoring Engineer",
-        focus: "Apply structural improvements, decouple tight dependencies, and preserve existing unit tests.",
+        focus:
+          "Apply structural improvements, decouple tight dependencies, and preserve existing unit tests.",
         harness: "opencode",
       },
       {
         roleName: "Regression Tester",
-        focus: "Run test matrices, verify backwards compatibility, and benchmark performance metrics.",
+        focus:
+          "Run test matrices, verify backwards compatibility, and benchmark performance metrics.",
         harness: "antigravity-native",
       },
     ],
@@ -318,11 +330,13 @@ const PRESET_TEAMS: {
   {
     title: "TDD & Test Suite",
     icon: CompassIcon,
-    description: "Test-driven development workflow: test specifications first, then robust implementation.",
+    description:
+      "Test-driven development workflow: test specifications first, then robust implementation.",
     roles: [
       {
         roleName: "Test Engineer",
-        focus: "Draft failing test cases (unit, integration, e2e) according to functional requirements.",
+        focus:
+          "Draft failing test cases (unit, integration, e2e) according to functional requirements.",
         harness: "codex",
       },
       {
@@ -335,21 +349,25 @@ const PRESET_TEAMS: {
   {
     title: "Video Studio (Remotion)",
     icon: VideoIcon,
-    description: "Programmatic video creation squad: script & storyboard, React Remotion motion engineering, and studio preview QA.",
+    description:
+      "Programmatic video creation squad: script & storyboard, React Remotion motion engineering, and studio preview QA.",
     roles: [
       {
         roleName: "Director & Storyboarder",
-        focus: "Formulate creative direction, script narration, scene-by-scene breakdown, frame timings (@ 30fps), and visual asset requirements.",
+        focus:
+          "Formulate creative direction, script narration, scene-by-scene breakdown, frame timings (@ 30fps), and visual asset requirements.",
         harness: "codex",
       },
       {
         roleName: "Remotion Motion Engineer",
-        focus: "Author React Remotion compositions, animations (spring, interpolate), sequences, audio sync, transitions, and captions via remotion-dev skills.",
+        focus:
+          "Author React Remotion compositions, animations (spring, interpolate), sequences, audio sync, transitions, and captions via remotion-dev skills.",
         harness: "codex",
       },
       {
         roleName: "Studio Preview & Render QA",
-        focus: "Launch Remotion Studio preview, verify frame pacing and synchronization, audit video quality, and render production MP4.",
+        focus:
+          "Launch Remotion Studio preview, verify frame pacing and synchronization, audit video quality, and render production MP4.",
         harness: "codex",
       },
     ],
@@ -410,18 +428,28 @@ export function CreateAgentTeamDialog({
 
       if (initialRoles && initialRoles.length > 0) {
         setRoles(initialRoles);
-      } else if (roles.length === 0) {
+      } else {
         // Initialize default roles without hardcoded models; models will auto-resolve via HostModelPicker
-        setRoles(
-          PRESET_TEAMS[0].roles.map((r, i) => ({
-            ...r,
-            id: `role_${i + 1}`,
-            model: "",
-          })),
+        setRoles((previous) =>
+          previous.length > 0
+            ? previous
+            : PRESET_TEAMS[0].roles.map((r, i) => ({
+                ...r,
+                id: `role_${i + 1}`,
+                model: "",
+              })),
         );
       }
     }
-  }, [open, initialName, initialDescription, initialRoles, initialHarness, initialModel, initialHostId]);
+  }, [
+    open,
+    initialName,
+    initialDescription,
+    initialRoles,
+    initialHarness,
+    initialModel,
+    initialHostId,
+  ]);
 
   const brainHarnessLabels = useBrainHarnessLabels(true);
   const selectedHost = useMemo(
@@ -570,7 +598,9 @@ ${roleDescriptions}
         <DialogHeader className="p-6 pb-3 pr-14">
           <DialogTitle className="flex items-center gap-2">
             <UsersIcon className="size-5 text-primary" />
-            <span>{isEditMode ? "Edit Agent Team" : "Create Agent Team (Multi-Role Orchestration)"}</span>
+            <span>
+              {isEditMode ? "Edit Agent Team" : "Create Agent Team (Multi-Role Orchestration)"}
+            </span>
           </DialogTitle>
           <p className="text-sm text-muted-foreground">
             Configure a coordinated team of AI agents. Each role can be assigned specific
@@ -627,9 +657,7 @@ ${roleDescriptions}
 
           {/* Description */}
           <div className="flex flex-col gap-1.5">
-            <label className="text-sm font-medium text-muted-foreground">
-              Team Description
-            </label>
+            <label className="text-sm font-medium text-muted-foreground">Team Description</label>
             <Input
               value={description}
               onChange={(e) => setDescription(e.target.value)}
@@ -682,7 +710,9 @@ ${roleDescriptions}
 
               <div className="flex flex-col gap-1 min-w-0">
                 <div className="flex items-center h-4">
-                  <label className="text-xs font-medium text-muted-foreground truncate">Runner Host</label>
+                  <label className="text-xs font-medium text-muted-foreground truncate">
+                    Runner Host
+                  </label>
                 </div>
                 <Select
                   value={orchestratorHostId || "__default__"}
@@ -696,7 +726,13 @@ ${roleDescriptions}
                     {hosts.map((h) => (
                       <SelectItem key={h.host_id} value={h.host_id}>
                         <span className="truncate">{h.name}</span>{" "}
-                        <span className={h.status === "online" ? "text-emerald-500 text-[11px]" : "text-muted-foreground text-[11px]"}>
+                        <span
+                          className={
+                            h.status === "online"
+                              ? "text-emerald-500 text-[11px]"
+                              : "text-muted-foreground text-[11px]"
+                          }
+                        >
                           {h.status === "online" ? "● Online" : "○ Offline"}
                         </span>
                       </SelectItem>
@@ -809,7 +845,9 @@ ${roleDescriptions}
 
                       <div className="flex flex-col gap-1 min-w-0">
                         <div className="flex items-center h-4">
-                          <label className="text-[11px] text-muted-foreground truncate">Runner Host</label>
+                          <label className="text-[11px] text-muted-foreground truncate">
+                            Runner Host
+                          </label>
                         </div>
                         <Select
                           value={role.hostId || "__default__"}
@@ -818,14 +856,23 @@ ${roleDescriptions}
                           }
                         >
                           <SelectTrigger className="w-full min-w-0 h-7 text-xs truncate">
-                            <SelectValue placeholder="Inherit orchestrator host" className="truncate" />
+                            <SelectValue
+                              placeholder="Inherit orchestrator host"
+                              className="truncate"
+                            />
                           </SelectTrigger>
                           <SelectContent className="max-h-60">
                             <SelectItem value="__default__">Inherit Host</SelectItem>
                             {hosts.map((h) => (
                               <SelectItem key={h.host_id} value={h.host_id}>
                                 <span className="truncate">{h.name}</span>{" "}
-                                <span className={h.status === "online" ? "text-emerald-500 text-[11px]" : "text-muted-foreground text-[11px]"}>
+                                <span
+                                  className={
+                                    h.status === "online"
+                                      ? "text-emerald-500 text-[11px]"
+                                      : "text-muted-foreground text-[11px]"
+                                  }
+                                >
                                   {h.status === "online" ? "● Online" : "○ Offline"}
                                 </span>
                               </SelectItem>

@@ -44,6 +44,7 @@ vi.mock("@/lib/CapabilitiesContext", () => ({
 // under OIDC too.
 vi.mock("@/hooks/useIsAdmin", () => ({
   useIsAdmin: () => mocks.isAdmin,
+  useIsSupervisor: () => false,
 }));
 
 import {
@@ -78,6 +79,24 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe("settingsNavGroups", () => {
+  it.each([false, true])(
+    "omits Members from division management while preserving admin navigation (%s)",
+    (isAdmin) => {
+      const groups = settingsNavGroups(true, false, isAdmin, false, false, false, false, true);
+      expect(
+        groups.find((group) => group.title === "Division Management")?.items.map((item) => item.id),
+      ).toEqual(isAdmin ? undefined : ["divisions"]);
+      expect(
+        groups
+          .find((group) => group.title === "Administration")
+          ?.items.some((item) => item.id === "members") ?? false,
+      ).toBe(isAdmin);
+      expect(
+        groups.flatMap((group) => group.items).filter((item) => item.id === "divisions"),
+      ).toHaveLength(1);
+    },
+  );
+
   it("starts general preferences with a General gear entry", () => {
     const general = settingsNavGroups(false, false).find((group) => group.title === "General");
     expect(general?.items[0]).toMatchObject({
@@ -145,12 +164,28 @@ describe("settingsNavGroups", () => {
     expect(ids(true, false)).not.toContain("members");
     expect(ids(false, false)).not.toContain("members");
     // Admin on an accounts deploy → all appear, grouped under "Admin".
-    const accountsAdmin = settingsNavGroups(true, false, true).find((g) => g.title === "Admin");
-    expect(accountsAdmin?.items.map((i) => i.id)).toEqual(["members", "policies", "sharing"]);
+    const accountsAdmin = settingsNavGroups(true, false, true).find(
+      (g) => g.title === "Administration",
+    );
+    expect(accountsAdmin?.items.map((i) => i.id)).toEqual([
+      "divisions",
+      "members",
+      "runners",
+      "policies",
+      "sharing",
+    ]);
     // Admin under OIDC (accountsEnabled false) → still appears. This is the
     // #1489 fix: OIDC previously had no admin chrome at all.
-    const oidcAdmin = settingsNavGroups(false, false, true).find((g) => g.title === "Admin");
-    expect(oidcAdmin?.items.map((i) => i.id)).toEqual(["members", "policies", "sharing"]);
+    const oidcAdmin = settingsNavGroups(false, false, true).find(
+      (g) => g.title === "Administration",
+    );
+    expect(oidcAdmin?.items.map((i) => i.id)).toEqual([
+      "divisions",
+      "members",
+      "runners",
+      "policies",
+      "sharing",
+    ]);
   });
 
   it("drops Members and Sharing from the Admin group in single-user mode, keeping Policies", () => {
@@ -158,7 +193,7 @@ describe("settingsNavGroups", () => {
     // other users) are meaningless with no other users, so both are hidden;
     // Policies stays — global policies apply to the solo user's own sessions.
     const singleUserAdmin = settingsNavGroups(false, false, true, true).find(
-      (g) => g.title === "Admin",
+      (g) => g.title === "Administration",
     );
     expect(singleUserAdmin?.items.map((i) => i.id)).toEqual(["policies"]);
   });

@@ -1339,7 +1339,7 @@ export function AgentInfoContent({
 }: AgentInfoProps) {
   const servers = agent?.mcp_servers ?? [];
   const mcpEditable = agent?.mcp_servers_editable === true && isOwnerLevel(permissionLevel);
-  const displayName = agent ? agentDisplayLabel(agent.name) : null;
+  const displayName = agent ? agent.display_name?.trim() || agentDisplayLabel(agent.name) : null;
   const [sessionIdCopied, setSessionIdCopied] = useState(false);
   const copyResetTimeoutRef = useRef<number | null>(null);
   // Cumulative session spend, live from the store (seeded on bind, updated

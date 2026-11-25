@@ -1655,7 +1655,7 @@ async def _resolve_effective_task(deps: FireDeps, task: ScheduledTask) -> Schedu
         workspace = await _resolve_default_workspace(
             deps,
             host_id,
-            user_id=task.owner_user_id,
+            user_id=task.user_id,
             task_name=task.name,
         )
     if host_id is task.host_id and workspace is task.workspace:
@@ -1751,7 +1751,9 @@ async def _resolve_default_workspace(
     if user_id:
         try:
             import re
+
             from omnigent.server.organization_store import get_organization_store
+
             org_store = get_organization_store()
             user_orgs = org_store.get_user_organizations(user_id)
             division_slug = (
@@ -1765,10 +1767,11 @@ async def _resolve_default_workspace(
                 if task_name
                 else "automasi"
             )
-            structured_path = f"{canonical.rstrip('/')}/workspaces/{division_slug}/{user_slug}/{task_slug}"
-            return structured_path
+            return f"{canonical.rstrip('/')}/workspaces/{division_slug}/{user_slug}/{task_slug}"
         except Exception as e:
-            _logger.warning("Could not structure default workspace path for %s: %s", user_id, e)
+            _logger.warning(
+                "Could not structure default workspace path for %s: %s", user_id, e, exc_info=True
+            )
 
     return canonical
 

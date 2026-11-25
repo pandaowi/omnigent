@@ -1,11 +1,9 @@
 import { useEffect, useMemo, useState } from "react";
 import {
-  BotIcon,
   CheckCircle2Icon,
   CheckIcon,
   ChevronDownIcon,
   ChevronRightIcon,
-  CpuIcon,
   PlusIcon,
   RefreshCwIcon,
   SearchIcon,
@@ -13,6 +11,8 @@ import {
   SparklesIcon,
   TrashIcon,
 } from "lucide-react";
+import { AgentAvatar, AvatarPickerButton } from "@/components/AgentAvatar";
+import { ComposerAgentIcon } from "@/components/ComposerAgentIcon";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -27,6 +27,7 @@ import { useHosts, useHostModelOptions, type Host } from "@/hooks/useHosts";
 import { BRAIN_HARNESS_LABELS, useBrainHarnessLabels } from "@/lib/agentLabels";
 import type { AgentBundleInput, MCPServerInput } from "@/lib/agentBundle";
 import { cn } from "@/lib/utils";
+import { toAgentIdentifier } from "@/lib/agentIdentity";
 
 const AGENT_NAME_PATTERN = /^[a-zA-Z0-9_-]+$/;
 const DEFAULT_HARNESS = Object.keys(BRAIN_HARNESS_LABELS)[0] ?? "codex";
@@ -99,7 +100,9 @@ export function CreateAgentWizard({ onCancel, onCreate, onOpenAgent }: CreateAge
   const [selectedHarness, setSelectedHarness] = useState<string>(DEFAULT_HARNESS);
 
   // Step 2: Configure state
-  const [name, setName] = useState("");
+  const [avatar, setAvatar] = useState("");
+  const [displayName, setDisplayName] = useState("");
+  const [identifier, setIdentifier] = useState("");
   const [description, setDescription] = useState("");
   const [instructions, setInstructions] = useState("");
   const [model, setModel] = useState("");
@@ -143,12 +146,13 @@ export function CreateAgentWizard({ onCancel, onCreate, onOpenAgent }: CreateAge
   }, [hosts, runtimeSearch, harnessList]);
 
   // Live-probe model options for selected host + harness
+  const probeHarness = selectedHarness === "codex" ? "codex-native" : selectedHarness;
   const {
     data: hostModels = [],
     isLoading: loadingModels,
     refetch: refetchModels,
     isFetching: fetchingModels,
-  } = useHostModelOptions(selectedHostId || null, selectedHarness, Boolean(selectedHostId));
+  } = useHostModelOptions(selectedHostId || null, probeHarness, Boolean(selectedHostId));
 
   useEffect(() => {
     if (hostModels.length > 0 && !model) {
@@ -162,16 +166,19 @@ export function CreateAgentWizard({ onCancel, onCreate, onOpenAgent }: CreateAge
     if (!q) return hostModels;
     return hostModels.filter(
       (m) =>
-        m.label.toLowerCase().includes(q) ||
+        (m.displayName ?? m.id).toLowerCase().includes(q) ||
         m.id.toLowerCase().includes(q) ||
         (m.model && m.model.toLowerCase().includes(q)),
     );
   }, [hostModels, modelSearch]);
 
-  const nameTrimmed = name.trim();
-  const nameInvalid = nameTrimmed.length > 0 && !AGENT_NAME_PATTERN.test(nameTrimmed);
+  const displayNameTrimmed = displayName.trim();
+  const identifierTrimmed = identifier.trim();
   const canSubmit =
-    AGENT_NAME_PATTERN.test(nameTrimmed) && model.trim().length > 0 && !submitting;
+    displayNameTrimmed.length > 0 &&
+    AGENT_NAME_PATTERN.test(identifierTrimmed) &&
+    model.trim().length > 0 &&
+    !submitting;
 
   async function handleSubmit() {
     if (!canSubmit) return;
@@ -179,7 +186,9 @@ export function CreateAgentWizard({ onCancel, onCreate, onOpenAgent }: CreateAge
     setSubmitError(null);
     try {
       const result = await onCreate({
-        name: nameTrimmed,
+        name: identifierTrimmed,
+        displayName: displayNameTrimmed || undefined,
+        avatar: avatar || undefined,
         description: description.trim() || undefined,
         instructions: instructions.trim() || undefined,
         harness: selectedHarness,
@@ -201,14 +210,14 @@ export function CreateAgentWizard({ onCancel, onCreate, onOpenAgent }: CreateAge
   return (
     <div className="flex flex-1 flex-col min-h-full bg-background">
       {/* Top Stepper Header */}
-      <header className="flex items-center justify-between gap-4 border-b border-border px-6 py-3.5 bg-background">
+      <header className="sticky top-0 z-20 flex items-center justify-between gap-4 border-b border-border px-6 py-3.5 bg-background shrink-0">
         <div className="flex items-center gap-4 min-w-0 overflow-x-auto">
           <span className="text-[13px] font-semibold text-foreground shrink-0">
             Create an agent
           </span>
           <span className="h-4 w-px bg-border shrink-0" aria-hidden />
           <nav aria-label="Wizard steps" className="flex items-center gap-2 text-xs shrink-0">
-            <StepPill index={1} label="Choose runtime" current={step} />
+            <StepPill index={1} label="Choose runner" current={step} />
             <span className="w-6 h-px bg-border" aria-hidden />
             <StepPill index={2} label="Configure" current={step} />
             <span className="w-6 h-px bg-border" aria-hidden />
@@ -230,7 +239,7 @@ export function CreateAgentWizard({ onCancel, onCreate, onOpenAgent }: CreateAge
                   Where should this agent run?
                 </h1>
                 <p className="text-xs text-muted-foreground mt-0.5">
-                  Select a runner host and harness runtime for this agent.
+                  Select a runner host and harness for this agent.
                 </p>
               </div>
               <div className="flex h-8 w-full sm:w-56 items-center gap-2 rounded-md border border-border bg-background px-2.5">
@@ -252,7 +261,9 @@ export function CreateAgentWizard({ onCancel, onCreate, onOpenAgent }: CreateAge
                 <div className="flex items-center gap-2 text-xs font-medium text-muted-foreground">
                   <ServerIcon className="size-3.5" aria-hidden />
                   <span>Runner Hosts</span>
-                  <span className="tabular-nums text-[11px] opacity-80">{filteredHosts.length}</span>
+                  <span className="tabular-nums text-[11px] opacity-80">
+                    {filteredHosts.length}
+                  </span>
                 </div>
               </div>
 
@@ -395,9 +406,9 @@ export function CreateAgentWizard({ onCancel, onCreate, onOpenAgent }: CreateAge
                                       }}
                                       className="accent-foreground size-3.5 shrink-0"
                                     />
-                                    <CpuIcon
-                                      className="size-3.5 text-muted-foreground shrink-0"
-                                      aria-hidden
+                                    <ComposerAgentIcon
+                                      agent={{ name: har.id, harness: har.id }}
+                                      className="size-4 shrink-0"
                                     />
                                     <span className="font-medium text-foreground">{har.label}</span>
                                     <span className="font-mono text-[11px] text-muted-foreground">
@@ -455,6 +466,10 @@ export function CreateAgentWizard({ onCancel, onCreate, onOpenAgent }: CreateAge
             <section className="space-y-1.5">
               <h2 className="text-xs font-medium text-muted-foreground">Identity</h2>
               <div className="rounded-xl border border-border bg-background/40 divide-y divide-border">
+                <div className="flex items-center justify-between gap-4 px-4 py-3">
+                  <span className="text-xs font-medium text-foreground">Change avatar</span>
+                  <AvatarPickerButton value={avatar} onChange={setAvatar} disabled={submitting} />
+                </div>
                 <div className="grid grid-cols-1 sm:grid-cols-[180px_1fr] items-start gap-2 sm:gap-4 p-4">
                   <label
                     htmlFor="wizard-agent-name"
@@ -465,22 +480,19 @@ export function CreateAgentWizard({ onCancel, onCreate, onOpenAgent }: CreateAge
                   <div className="space-y-1">
                     <Input
                       id="wizard-agent-name"
-                      placeholder="e.g. deep-research-agent"
-                      value={name}
-                      onChange={(e) => setName(e.target.value)}
+                      placeholder="e.g. Deep Research Agent"
+                      value={displayName}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setDisplayName(val);
+                        setIdentifier(toAgentIdentifier(val));
+                      }}
                       disabled={submitting}
-                      aria-invalid={nameInvalid}
                       className="h-8 text-xs"
                     />
-                    {nameInvalid ? (
-                      <p className="text-[11px] text-destructive">
-                        Use only letters, numbers, hyphens, and underscores.
-                      </p>
-                    ) : (
-                      <p className="text-[11px] text-muted-foreground">
-                        Unique identifier (letters, numbers, hyphens, underscores).
-                      </p>
-                    )}
+                    <p className="text-[11px] text-muted-foreground">
+                      Display name shown in Agents &amp; Teams and Agent Chat.
+                    </p>
                   </div>
                 </div>
 
@@ -543,6 +555,7 @@ export function CreateAgentWizard({ onCancel, onCreate, onOpenAgent }: CreateAge
                       type="button"
                       variant="outline"
                       size="xs"
+                      disabled={submitting}
                       onClick={() => {
                         setShowMcpSection(true);
                         setMcpEntries((prev) => [...prev, emptyMCPEntry(nextMcpKey)]);
@@ -660,31 +673,37 @@ export function CreateAgentWizard({ onCancel, onCreate, onOpenAgent }: CreateAge
               <div>
                 <h2 className="text-xs font-medium text-muted-foreground">Execution</h2>
                 <p className="text-[11px] text-muted-foreground/80">
-                  Runtime and model used when starting sessions with this agent.
+                  Runner and model used when starting sessions with this agent.
                 </p>
               </div>
               <div className="rounded-xl border border-border bg-background/40 p-4 grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div className="space-y-1.5">
-                  <span className="block text-xs font-medium text-muted-foreground">Runtime</span>
+                  <span className="block text-xs font-medium text-muted-foreground">Runner</span>
                   <div className="flex items-center justify-between gap-2 rounded-lg border border-border bg-card px-3 py-2">
-                    <div className="min-w-0">
-                      <div className="text-xs font-medium text-foreground truncate">
-                        {selectedHarnessLabel}
-                        {selectedHost ? ` (${selectedHost.name})` : ""}
-                      </div>
-                      {selectedHost && (
-                        <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
-                          <span
-                            className={cn(
-                              "size-1.5 rounded-full",
-                              selectedHost.status === "online"
-                                ? "bg-emerald-500"
-                                : "bg-muted-foreground/50",
-                            )}
-                          />
-                          <span className="truncate">{selectedHost.name}</span>
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <ComposerAgentIcon
+                        agent={{ name: selectedHarness, harness: selectedHarness }}
+                        className="size-4 shrink-0"
+                      />
+                      <div className="min-w-0">
+                        <div className="text-xs font-medium text-foreground truncate">
+                          {selectedHarnessLabel}
+                          {selectedHost ? ` (${selectedHost.name})` : ""}
                         </div>
-                      )}
+                        {selectedHost && (
+                          <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
+                            <span
+                              className={cn(
+                                "size-1.5 rounded-full",
+                                selectedHost.status === "online"
+                                  ? "bg-emerald-500"
+                                  : "bg-muted-foreground/50",
+                              )}
+                            />
+                            <span className="truncate">{selectedHost.name}</span>
+                          </div>
+                        )}
+                      </div>
                     </div>
                     <Button
                       type="button"
@@ -747,7 +766,7 @@ export function CreateAgentWizard({ onCancel, onCreate, onOpenAgent }: CreateAge
                   </div>
 
                   {modelMenuOpen && (
-                    <div className="absolute left-0 right-0 top-full z-30 mt-1 rounded-lg border border-border bg-popover shadow-lg overflow-hidden">
+                    <div className="absolute left-0 right-0 top-full z-30 mt-1 rounded-[10px] border border-border bg-card shadow-xl overflow-hidden">
                       <div className="flex items-center gap-2 border-b border-border px-2.5 py-1.5">
                         <SearchIcon className="size-3 text-muted-foreground shrink-0" />
                         <input
@@ -786,7 +805,9 @@ export function CreateAgentWizard({ onCancel, onCreate, onOpenAgent }: CreateAge
                                 )}
                               >
                                 <div className="min-w-0">
-                                  <div className="font-medium truncate">{m.label}</div>
+                                  <div className="font-medium truncate">
+                                    {m.displayName ?? m.id}
+                                  </div>
                                   <div className="font-mono text-[10px] text-muted-foreground truncate">
                                     {id}
                                   </div>
@@ -813,11 +834,11 @@ export function CreateAgentWizard({ onCancel, onCreate, onOpenAgent }: CreateAge
 
             <div className="space-y-1.5">
               <div className="relative mx-auto flex size-12 items-center justify-center rounded-full border border-border bg-muted">
-                <BotIcon className="size-6 text-foreground" />
+                <AgentAvatar avatar={avatar} className="size-6 text-foreground" />
                 <CheckCircle2Icon className="absolute -bottom-1 -right-1 size-5 rounded-full bg-card text-emerald-500" />
               </div>
               <h1 className="text-lg font-semibold text-foreground pt-2">
-                {createdAgent.name} is ready
+                {displayNameTrimmed || createdAgent.name} is ready
               </h1>
               <p className="text-xs text-muted-foreground">
                 Runs on {selectedHarnessLabel}
@@ -849,7 +870,7 @@ export function CreateAgentWizard({ onCancel, onCreate, onOpenAgent }: CreateAge
       </div>
 
       {/* Bottom Action Footer */}
-      <footer className="mt-auto flex items-center justify-between border-t border-border px-6 py-3.5 bg-background">
+      <footer className="sticky bottom-0 z-20 mt-auto flex items-center justify-between border-t border-border px-6 py-3.5 bg-background shrink-0">
         <span className="text-xs text-muted-foreground tabular-nums">Step {step} of 3</span>
         <div className="flex items-center gap-2">
           {step === 1 && (

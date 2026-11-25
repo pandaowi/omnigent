@@ -1632,6 +1632,22 @@ def test_admin_reset_returns_new_plaintext_once(
     assert good.status_code == 200
 
 
+def test_admin_self_reset_keeps_current_session(accounts_app: TestClient) -> None:
+    admin = _login(accounts_app, "admin", "admin-pw-12345")
+    response = admin.post("/auth/users/admin/reset")
+    assert response.status_code == 200
+    assert admin.get("/auth/users").status_code == 200
+    fresh = TestClient(accounts_app.app)
+    response = fresh.post(
+        "/auth/login",
+        json={
+            "username": "admin",
+            "password": response.json()["new_password"],
+        },
+    )
+    assert response.status_code == 200
+
+
 def test_admin_can_delete_normal_member(accounts_app: TestClient) -> None:
     """Admin DELETE /auth/users/{id} succeeds and removes the user.
 

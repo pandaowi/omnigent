@@ -23,6 +23,7 @@ import logging
 from collections.abc import Callable, Coroutine
 from typing import Any
 
+import yaml
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
@@ -36,8 +37,11 @@ from omnigent.entities import Agent
 from omnigent.errors import ErrorCode, OmnigentError
 from omnigent.runtime.agent_cache import AgentCache
 from omnigent.server.agent_config import agent_config_object, edit_agent_bundle
-from omnigent.server.auth import AuthProvider
+from omnigent.server.agent_divisions import division_agent_access
+from omnigent.server.agent_squad import compose_squad_bundle
+from omnigent.server.auth import AuthProvider, effective_admin
 from omnigent.server.bundles import content_bundle_location, validate_agent_bundle
+from omnigent.server.organization_store import get_organization_store
 from omnigent.server.proactive_agent import PROACTIVE_AGENT_IDS
 from omnigent.server.routes._auth_helpers import require_user as _require_user
 from omnigent.server.routes._content_type import require_json_content_type
@@ -46,8 +50,10 @@ from omnigent.server.schemas import (
     AgentConfigObject,
     AgentConfigPatch,
     AgentDetailObject,
+    AgentDivisionAssignment,
     AgentList,
     AgentObject,
+    AgentSquadRequest,
     ErrorResponse,
     MCPServerSummary,
     SkillSummary,
@@ -55,6 +61,7 @@ from omnigent.server.schemas import (
 from omnigent.spec import AgentSpec
 from omnigent.stores import AgentStore, ConversationStore
 from omnigent.stores.artifact_store import ArtifactStore
+from omnigent.stores.permission_store import PermissionStore
 
 _logger = logging.getLogger(__name__)
 
@@ -87,6 +94,7 @@ def _to_agent_object(agent: Agent, agent_cache: AgentCache) -> AgentObject:
     skills: list[SkillSummary] = []
     terminals: list[str] = []
     harness: str | None = None
+    model: str | None = None
     host_id: str | None = None
     loads_user_settings = True
     # Prefer the stored entity's description; fall back to the spec's
@@ -95,6 +103,8 @@ def _to_agent_object(agent: Agent, agent_cache: AgentCache) -> AgentObject:
     # new-session picker show a hover description without a migration.
     description: str | None = agent.description
     instructions: str | None = None
+    display_name: str | None = None
+    avatar: str | None = None
     try:
         # Only operator-authored agents (built-ins, ``--agent``) expand
         # ${VAR} against the server env; user agents are tenant input.
@@ -104,6 +114,13 @@ def _to_agent_object(agent: Agent, agent_cache: AgentCache) -> AgentObject:
         if description is None:
             description = loaded.spec.description
         instructions = loaded.spec.instructions
+        if isinstance(loaded.spec.params, dict):
+            raw_dn = loaded.spec.params.get("display_name")
+            if isinstance(raw_dn, str) and raw_dn.strip():
+                display_name = raw_dn.strip()
+            raw_av = loaded.spec.params.get("avatar")
+            if isinstance(raw_av, str) and raw_av.strip():
+                avatar = raw_av.strip()
         # Declared terminal names, in spec order (mirrors the
         # session-agent endpoint so both report it consistently).
         terminals = list(loaded.spec.terminals or {})
@@ -128,6 +145,7 @@ def _to_agent_object(agent: Agent, agent_cache: AgentCache) -> AgentObject:
         # Kind for the Add Agent picker (Codex vs Claude). Stays None
         # when the bundle can't be loaded (the except below).
         harness = loaded.spec.executor.harness_kind
+        model = loaded.spec.executor.model
         executor_cfg = getattr(loaded.spec.executor, "config", None)
         if isinstance(executor_cfg, dict):
             host_id = executor_cfg.get("host_id")
@@ -141,12 +159,15 @@ def _to_agent_object(agent: Agent, agent_cache: AgentCache) -> AgentObject:
     return AgentObject(
         id=agent.id,
         name=agent.name,
+        display_name=display_name,
+        avatar=avatar,
         version=agent.version,
         description=description,
         instructions=instructions,
         created_at=agent.created_at,
         updated_at=agent.updated_at,
         harness=harness,
+        model=model,
         host_id=host_id,
         mcp_servers=mcp_servers,
         mcp_servers_editable=False,
@@ -196,7 +217,11 @@ class _AgentRoute(APIRoute):
 
     def get_route_handler(self) -> Callable[[Request], Coroutine[Any, Any, Response]]:
         handler = super().get_route_handler()
-        patch = "PATCH" in self.methods
+        patch = (
+            "PATCH" in self.methods
+            or self.path.endswith("/agents/squads")
+            or ("PUT" in self.methods and self.path.endswith("/divisions"))
+        )
         if not patch and not self.path.endswith("/{agent_id}/config"):
             return handler
 
@@ -315,6 +340,7 @@ def create_builtin_agents_router(
     artifact_store: ArtifactStore | None = None,
     conversation_store: ConversationStore | None = None,
     auth_provider: AuthProvider | None = None,
+    permission_store: PermissionStore | None = None,
 ) -> APIRouter:
     """Build the ``/v1/agents`` router (server agent list, user agents).
 
@@ -333,6 +359,56 @@ def create_builtin_agents_router(
     :returns: A FastAPI router exposing the list, detail, install, and remove routes.
     """
     router = APIRouter(route_class=_AgentRoute)
+    org_store = get_organization_store(
+        db_uri=(
+            permission_store.storage_location if permission_store else agent_store.storage_location
+        )
+    )
+
+    def shared_agents_for_user(user_id: str | None) -> list[AgentObject]:
+        if not user_id:
+            return []
+        ids = org_store.get_division_agent_ids(user_id)
+        agents = agent_store.get_many(ids)
+        shared = []
+        for agent_id in ids:
+            agent = agents.get(agent_id)
+            if agent and agent.kind == "user" and agent.created_by != user_id:
+                summary = _to_agent_object(agent, agent_cache)
+                summary.division_shared = True
+                shared.append(summary)
+        return shared
+
+    async def require_assignment_admin(request: Request, agent_id: str) -> Agent:
+        user_id = _require_user(request, auth_provider)
+        if (
+            not user_id
+            or permission_store is None
+            or not effective_admin(await asyncio.to_thread(permission_store.is_admin, user_id))
+        ):
+            raise HTTPException(status_code=403, detail="Global administrator privileges required")
+        return await editable_agent(request, agent_id)
+
+    @router.get("/agents/{agent_id}/divisions")
+    async def get_agent_divisions(request: Request, agent_id: str) -> AgentDivisionAssignment:
+        await require_assignment_admin(request, agent_id)
+        return AgentDivisionAssignment(
+            division_ids=await asyncio.to_thread(org_store.get_agent_divisions, agent_id) or []
+        )
+
+    @router.put("/agents/{agent_id}/divisions")
+    async def assign_agent_divisions(
+        request: Request, agent_id: str, body: AgentDivisionAssignment
+    ) -> AgentDivisionAssignment:
+        agent = await require_assignment_admin(request, agent_id)
+        assert agent.created_by is not None
+        try:
+            ids = await asyncio.to_thread(
+                org_store.set_agent_divisions, agent_id, body.division_ids, agent.created_by
+            )
+        except ValueError:
+            raise HTTPException(status_code=404, detail="Division not found") from None
+        return AgentDivisionAssignment(division_ids=ids)
 
     def require_user_agents() -> None:
         if not agent_store.supports_user_agents:
@@ -449,6 +525,91 @@ def create_builtin_agents_router(
         _config_headers(response, updated)
         return agent_config_object(updated, spec)
 
+    @router.post("/agents/squads", dependencies=[Depends(require_trusted_origin)])
+    async def save_squad(
+        request: Request,
+        body: AgentSquadRequest,
+        response: Response,
+        if_match: str | None = Header(default=None),
+    ) -> AgentObject:
+        """Snapshot accessible registered agents, retaining private resources server-side."""
+        user_id = _require_user(request, auth_provider)
+        require_user_agents()
+        if artifact_store is None:
+            raise HTTPException(status_code=501, detail="Agent storage unavailable")
+        if body.leader_id in body.member_ids or len(set(body.member_ids)) != len(body.member_ids):
+            raise OmnigentError("Squad agents must be distinct", code=ErrorCode.INVALID_INPUT)
+        existing_agent = await editable_agent(request, body.agent_id) if body.agent_id else None
+        if existing_agent and (
+            body.name != existing_agent.name or if_match != _config_etag(existing_agent)
+        ):
+            raise HTTPException(status_code=412, detail="Agent changed; reload before saving")
+
+        def compose() -> bytes:
+            assert artifact_store is not None
+            bundles: dict[str, bytes] = {}
+            for agent_id in [body.leader_id, *body.member_ids]:
+                agent = agent_store.get(agent_id)
+                if agent is None or agent.kind != "user" or agent.created_by != user_id:
+                    raise OmnigentError("Agent not found", code=ErrorCode.NOT_FOUND)
+                bundle = artifact_store.get(agent.bundle_location)
+                spec = validate_agent_bundle(bundle, enforce_handler_allowlist=True)
+                if (
+                    spec.params.get("squad")
+                    or agent.name == "agent-team"
+                    or "## Team Members & Responsibilities" in (spec.instructions or "")
+                    or agent.name.endswith("-native-ui")
+                    or (
+                        agent.operator_authored
+                        and str(spec.executor.config.get("harness", "")).startswith("acp:")
+                    )
+                ):
+                    raise OmnigentError(
+                        "Select single agents, not squads or harness wrappers",
+                        code=ErrorCode.INVALID_INPUT,
+                    )
+                bundles[agent_id] = bundle
+                if sum(map(len, bundles.values())) > MAX_INSTALL_BUNDLE_BYTES:
+                    raise _too_large()
+            leader = bundles.pop(body.leader_id)
+            existing = (
+                artifact_store.get(existing_agent.bundle_location) if existing_agent else None
+            )
+            try:
+                return compose_squad_bundle(leader, bundles, body, existing)
+            except (ValueError, OSError, KeyError, yaml.YAMLError):
+                raise OmnigentError(
+                    "Unable to compose squad bundles", code=ErrorCode.INVALID_INPUT
+                ) from None
+
+        bundle = await asyncio.to_thread(compose)
+        if len(bundle) > MAX_INSTALL_BUNDLE_BYTES:
+            raise _too_large()
+        if existing_agent:
+            location = content_bundle_location(existing_agent.id, bundle)
+            await asyncio.to_thread(artifact_store.put, location, bundle)
+            agent = await asyncio.to_thread(
+                agent_store.update_configuration,
+                existing_agent,
+                location,
+                description=body.description,
+            )
+            if agent is None:
+                raise HTTPException(status_code=412, detail="Agent changed; reload before saving")
+            agent_cache.evict(agent.id)
+        else:
+            agent = await asyncio.to_thread(
+                install_user_agent,
+                agent_store,
+                artifact_store,
+                agent_cache,
+                owner=user_id,
+                name=body.name,
+                bundle_bytes=bundle,
+            )
+        _config_headers(response, agent)
+        return await asyncio.to_thread(_to_agent_object, agent, agent_cache)
+
     @router.get("/agents")
     async def list_builtin_agents(
         request: Request,
@@ -492,6 +653,9 @@ def create_builtin_agents_router(
                 request.app.state, "suppressed_agent_names", frozenset()
             )
             return AgentList(
+                shared_agents=await asyncio.to_thread(shared_agents_for_user, user_id)
+                if after is None and before is None
+                else [],
                 data=[
                     _to_agent_object(a, agent_cache)
                     for a in page.data
@@ -535,8 +699,12 @@ def create_builtin_agents_router(
         """
         user_id = _require_user(request, auth_provider)
         agent = await asyncio.to_thread(agent_store.get, agent_id)
+        shared = agent is not None and await asyncio.to_thread(
+            lambda: division_agent_access(agent, user_id, org_store)[1]
+        )
         if agent is None or not (
-            agent.operator_authored
+            shared
+            or agent.operator_authored
             or (
                 agent_store.supports_user_agents
                 and agent.kind == "user"
@@ -545,7 +713,10 @@ def create_builtin_agents_router(
         ):
             raise OmnigentError(f"Agent not found: {agent_id!r}", code=ErrorCode.NOT_FOUND)
         summary = await asyncio.to_thread(_to_agent_object, agent, agent_cache)
-        return AgentDetailObject(**summary.model_dump(), user_owned=agent.kind == "user")
+        summary.division_shared = bool(shared)
+        return AgentDetailObject(
+            **summary.model_dump(), user_owned=agent.kind == "user" and agent.created_by == user_id
+        )
 
     # Multipart is CORS-safelisted, so a cross-site form post needs the Origin check.
     @router.post("/agents", dependencies=[Depends(require_trusted_origin)])
@@ -633,6 +804,7 @@ def create_builtin_agents_router(
                 )
         # Blobs stay: copies of this agent may share its bundle_location.
         await asyncio.to_thread(agent_store.delete, agent.id)
+        await asyncio.to_thread(org_store.remove_agent_divisions, agent.id)
         agent_cache.evict(agent.id)
         return {"id": agent.id, "deleted": True}
 

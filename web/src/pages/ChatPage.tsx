@@ -71,14 +71,7 @@ import {
 import { isIOSShell, onNativeSidebarDrag, setNativeServerSwitcherHidden } from "@/lib/nativeBridge";
 import { type Agent, useSessionAgent, useAgents } from "@/hooks/useAgents";
 import { useUserExecution } from "@/hooks/useUserExecution";
-import { agentDisplayLabel } from "@/components/AgentInfo";
-import {
-  BRAIN_HARNESS_LABELS,
-  SMART_ROUTING_LABEL,
-  useBrainHarnessLabels,
-  useHarnessEffortFamilies,
-  useFileMentionHarnesses,
-} from "@/lib/agentLabels";
+import { useBrainHarnessLabels, useFileMentionHarnesses } from "@/lib/agentLabels";
 import { useCanStartSideChat, usePermissions, useSessionOwner } from "@/hooks/usePermissions";
 import type { NativeModelOption, Session, SessionStatus, SkillSummary } from "@/lib/types";
 import { usePromptHistory } from "@/hooks/usePromptHistory";
@@ -152,6 +145,7 @@ import {
   parseMentionToken,
   rankMentionEntries,
   recallFileMentions,
+  sessionMentionMarker,
 } from "@/lib/composerMentions";
 import { useChildSessions } from "@/hooks/useChildSessions";
 import {
@@ -160,6 +154,12 @@ import {
 } from "@/hooks/useSessionMentionEntries";
 import { useDebouncedValue } from "@/hooks/useDebouncedValue";
 import { useMentionBrowser } from "@/hooks/useMentionBrowser";
+import { useAgentMentions } from "@/hooks/useAgentMentions";
+import {
+  dispatchAgentMentions,
+  isAgentMention,
+  type AgentMentionDispatches,
+} from "@/lib/agentMentions";
 import { getSessionDraft, promoteSessionDraft, setSessionDraft } from "@/lib/sessionDrafts";
 import {
   appendReplyDraft,
@@ -2484,6 +2484,9 @@ function ComposerImpl(
   // Active "@"-mention token (owned here; the shared useMentionBrowser hook
   // owns the selection index, tagged chips, and attach/drill/keyboard glue).
   const [mention, setMention] = useState<MentionState | null>(null);
+  const [mentionDispatching, setMentionDispatching] = useState(false);
+  const mentionDispatchLock = useRef(false);
+  const mentionDispatches = useRef<AgentMentionDispatches>(new Map());
   // Attachments pushed in from outside the composer (e.g. the file viewer's
   // "Attach to agent" button). Drained into ``mentionedItems`` below, then
   // cleared from the store so they aren't re-applied.
@@ -2950,7 +2953,8 @@ function ComposerImpl(
   const inputDisabled =
     ((disabled || (unreachable && !sendReconnectsArca)) && sendDisabledReason === null) ||
     isReadOnly ||
-    composerLockedByBtw;
+    composerLockedByBtw ||
+    mentionDispatching;
   // A disabled textarea can't take focus, so the focus above is lost while the
   // session starts. Focus it once it enables, unless the user focused something else.
   const inputDisabledRef = useRef(inputDisabled);
@@ -3224,6 +3228,11 @@ function ComposerImpl(
     return [...listed, ...deeper].slice(0, MENTION_MATCH_CAP);
   })();
 
+  const mentionAgents = useAgentMentions(
+    conversationId && !isTempConvId(conversationId) ? (mention?.query ?? null) : null,
+    boundAgentId,
+  );
+
   // Sessions: this session's subagents, then sidebar-loaded rows, then search hits.
   const { children: childSessions } = useChildSessions(conversationId);
   const sessionEntries = useSessionMentionEntries({
@@ -3268,6 +3277,7 @@ function ComposerImpl(
     setMention,
     mentionEntries,
     sessionEntries,
+    agentEntries: mentionAgents.entries,
     text: value,
     setText: (next) => {
       setValue(next);
@@ -4019,11 +4029,11 @@ function ComposerImpl(
     textareaRef.current = tailTextareaRef.current;
   };
 
-  const submit = ({
+  const submit = async ({
     resetNativeInputSession = false,
   }: { resetNativeInputSession?: boolean } = {}) => {
     // The /btw overlay locks the composer — never send while it's open.
-    if (composerLockedByBtw) return;
+    if (composerLockedByBtw || mentionDispatchLock.current) return;
     const trimmed = fullText.trim();
     // Allow send if there's text, attached files, OR "@"-tagged paths.
     if (
@@ -4164,6 +4174,34 @@ function ComposerImpl(
       goalMessage ?? (isSlashCommandText(trimmed) ? trimmed : fullText.trimEnd()),
       sendContext,
     );
+    const requestedAgents = mentionedSessions.filter(
+      (session) => isAgentMention(session) && outgoing.text.includes(sessionMentionMarker(session)),
+    );
+    if (requestedAgents.length > 0) {
+      if (!conversationId || isReadOnly) {
+        setCommandError("Start a chat before inviting an agent.");
+        return;
+      }
+      mentionDispatchLock.current = true;
+      setMentionDispatching(true);
+      try {
+        outgoing.text = await dispatchAgentMentions(
+          conversationId,
+          outgoing.text,
+          requestedAgents,
+          mentionDispatches.current,
+        );
+        if (useChatStore.getState().conversationId !== conversationId) return;
+      } catch (error) {
+        setCommandError(
+          error instanceof Error ? error.message : "Could not start agent assistance.",
+        );
+        return;
+      } finally {
+        mentionDispatchLock.current = false;
+        setMentionDispatching(false);
+      }
+    }
     // Sending while a prior response is streaming is fine — the
     // server queues the message and delivers it to the running task
     // (or starts a fresh one once the current drains). Escape still
@@ -4181,6 +4219,7 @@ function ComposerImpl(
     clearAttachments();
     setMentionedItems([]);
     setMentionedSessions([]);
+    if (requestedAgents.length > 0) mentionDispatches.current.clear();
     if (conversationId) clearLocalReviewContexts(conversationId);
     setMention(null);
   };
@@ -4303,7 +4342,7 @@ function ComposerImpl(
     // sent into the running turn in FIFO order instead of draining one per idle.
     if (conversationId !== null && !hasPendingElicitation && shouldSteerAllFromKeyboard) {
       e.preventDefault();
-      if (!mentionListingPending) submit();
+      if (!mentionListingPending && !mentionAgents.loading) void submit();
       // While unreachable the queue waits for the host, so nothing is steered.
       if (!unreachable) steerAllQueuedMessages(conversationId);
       return;
@@ -4331,7 +4370,7 @@ function ComposerImpl(
       // The mention menu is briefly closed while its listing loads (see
       // ``mentionListingPending``); swallow Enter so the in-progress "@dir/"
       // token isn't sent as a chat message. The menu reopens when entries land.
-      if (mentionListingPending) return;
+      if (mentionListingPending || mentionAgents.loading) return;
       submit();
       return;
     }
@@ -4398,7 +4437,7 @@ function ComposerImpl(
       detectMentionAt(
         e.target.value,
         e.target.selectionStart ?? e.target.value.length,
-        sessionEntries.map((session) => session.title),
+        [...mentionAgents.entries, ...sessionEntries].map((session) => session.title),
       ),
     );
     recallingRef.current = false;
@@ -4661,20 +4700,26 @@ function ComposerImpl(
               {/* "@"-file-mention browser - sessions gated by ``mentionEnabled``.
             Also shown (as a loading row) while the listing is still fetching,
             so "@" isn't silently dead during runner cold-boot or a drill-in. */}
-              {(mentionOpen || mentionListingPending) && (
-                <FileMentionMenu
-                  currentDir={mentionDir}
-                  query={mention?.query ?? ""}
-                  fileQuery={mentionFilter}
-                  activeIndex={mentionIndex}
-                  entries={mentionEntries}
-                  loading={mentionListingPending}
-                  onOpenDir={openMentionDir}
-                  onAttach={attachMention}
-                  sessionMenu={sessionMenu}
-                  onAttachSession={attachSession}
-                />
-              )}
+              {mention !== null &&
+                (mentionOpen ||
+                  mentionListingPending ||
+                  mentionAgents.loading ||
+                  mentionAgents.error) && (
+                  <FileMentionMenu
+                    currentDir={mentionDir}
+                    query={mention?.query ?? ""}
+                    fileQuery={mentionFilter}
+                    activeIndex={mentionIndex}
+                    entries={mentionEntries}
+                    loading={mentionListingPending}
+                    agentsLoading={mentionAgents.loading}
+                    agentsError={mentionAgents.error}
+                    onOpenDir={openMentionDir}
+                    onAttach={attachMention}
+                    sessionMenu={sessionMenu}
+                    onAttachSession={attachSession}
+                  />
+                )}
               {/* /btw side-chat overlay — transient question+answer panel,
             dismissed with Esc / ✕. Never persisted to the transcript. */}
               {btwSidechat && (
@@ -4915,6 +4960,7 @@ function ComposerImpl(
                         showInterruptButton
                           ? isReadOnly
                           : !hasDraft ||
+                            mentionDispatching ||
                             disabled ||
                             isReadOnly ||
                             sendDisabledReason !== null ||

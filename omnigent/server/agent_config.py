@@ -186,12 +186,29 @@ def _edit_agent_bundle(bundle: bytes, patch: AgentConfigPatch | None) -> tuple[b
         original_config = dict(config)
         fields = patch.model_fields_set
 
+        if fields & {"display_name", "avatar"}:
+            params = dict(config.get("params") or {})
+            for key in fields & {"display_name", "avatar"}:
+                value = getattr(patch, key)
+                if value is None or not value.strip():
+                    params.pop(key, None)
+                else:
+                    params[key] = value.strip()
+            config["params"] = params
+
         if "description" in fields and patch.description != spec.description:
             config["description"] = patch.description
-        if fields & {"model", "harness"}:
+        if fields & {"model", "harness", "host_id"}:
             if spec.executor.type != "omnigent":
                 raise _not_editable("Model and harness edits require executor.type: omnigent")
             executor = dict(config.get("executor") or {})
+            if "host_id" in fields:
+                executor_config = dict(executor.get("config") or {})
+                if patch.host_id:
+                    executor_config["host_id"] = patch.host_id
+                else:
+                    executor_config.pop("host_id", None)
+                executor["config"] = executor_config
             if "model" in fields and patch.model != spec.executor.model:
                 executor["model"] = patch.model
             if "harness" in fields:
@@ -258,12 +275,22 @@ def agent_config_object(agent: Agent, spec: AgentSpec) -> AgentConfigObject:
 
 
 def _agent_config_object(agent: Agent, spec: AgentSpec) -> AgentConfigObject:
+    raw_dn = spec.params.get("display_name") if isinstance(spec.params, dict) else None
+    display_name = raw_dn.strip() if isinstance(raw_dn, str) and raw_dn.strip() else None
+    raw_av = spec.params.get("avatar") if isinstance(spec.params, dict) else None
+    avatar = raw_av.strip() if isinstance(raw_av, str) and raw_av.strip() else None
+    executor_cfg = getattr(spec.executor, "config", None)
+    host_id = executor_cfg.get("host_id") if isinstance(executor_cfg, dict) else None
     return AgentConfigObject(
         id=agent.id,
         name=agent.name,
+        display_name=display_name,
+        avatar=avatar,
         version=agent.version,
         description=agent.description if agent.description is not None else spec.description,
         harness=spec.executor.harness_kind,
+        host_id=host_id if isinstance(host_id, str) and host_id.strip() else None,
+        squad=spec.params.get("squad") if isinstance(spec.params.get("squad"), dict) else None,
         model=spec.executor.model,
         instructions=spec.instructions,
         mcp_servers={

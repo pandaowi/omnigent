@@ -30,6 +30,8 @@ export const SECTION_CATALOGS: Readonly<Record<SettingsSectionId, readonly Setti
   import: IMPORT_SETTINGS,
   account: ACCOUNT_SETTINGS,
   admin: [],
+  divisions: [],
+  runners: [],
   members: MEMBERS_SETTINGS,
   policies: POLICIES_SETTINGS,
   sharing: SHARING_SETTINGS,

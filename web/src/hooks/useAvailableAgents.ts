@@ -132,6 +132,8 @@ function dedupeNativeAgents(agents: AvailableAgent[]): AvailableAgent[] {
 interface BuiltinAgentWire {
   id: string;
   name: string;
+  display_name?: string | null;
+  avatar?: string | null;
   description?: string | null;
   harness?: string | null;
   host_id?: string | null;
@@ -150,6 +152,7 @@ interface BuiltinAgentsListWire {
   // Packaged built-ins the deployment trimmed via OMNIGENT_SEEDED_AGENTS.
   // Absent on older servers.
   suppressed_agent_names?: string[];
+  shared_agents?: BuiltinAgentWire[];
 }
 
 const NO_SUPPRESSED_NAMES: ReadonlySet<string> = new Set();
@@ -179,7 +182,7 @@ export async function fetchAgentCatalog(): Promise<AgentCatalog> {
     const res = await authenticatedFetch(url);
     if (!res.ok) throw new Error(`${res.status} ${res.statusText}`);
     const body = (await res.json()) as BuiltinAgentsListWire;
-    rows.push(...body.data);
+    rows.push(...body.data, ...(body.shared_agents ?? []));
     for (const name of body.suppressed_agent_names ?? []) suppressedNames.add(name);
     after = body.has_more === true && body.last_id ? body.last_id : null;
   } while (after != null);
@@ -193,7 +196,7 @@ function agentFromWire(a: BuiltinAgentWire): AvailableAgent {
   return {
     id: a.id,
     name: a.name,
-    display_name: displayNameForAgent(a.name, a.harness),
+    display_name: a.display_name?.trim() || displayNameForAgent(a.name, a.harness),
     description: a.description ?? null,
     harness: a.harness ?? null,
     skills: a.skills ?? [],
@@ -317,6 +320,8 @@ async function fetchSessionAgentHarness(sessionId: string): Promise<string> {
 interface AgentObjectWire {
   id: string;
   name: string;
+  display_name?: string | null;
+  avatar?: string | null;
   description?: string | null;
   harness?: string | null;
   host_id?: string | null;
@@ -351,7 +356,8 @@ export async function prefetchAvailableAgentDetails(
           ? a
           : {
               ...a,
-              display_name: displayNameForAgent(json.name, json.harness),
+              display_name:
+                json.display_name?.trim() || displayNameForAgent(json.name, json.harness),
               description: json.description ?? null,
               harness: json.harness ?? null,
               skills: json.skills ?? [],

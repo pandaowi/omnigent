@@ -5,7 +5,6 @@ import {
   ChevronLeftIcon,
   ChevronRightIcon,
   CopyIcon,
-  CpuIcon,
   PencilIcon,
   PlusIcon,
   RefreshCwIcon,
@@ -15,6 +14,9 @@ import {
   TrashIcon,
   UsersIcon,
 } from "lucide-react";
+import { AgentDivisionAccess } from "@/components/AgentDivisionAccess";
+import { AgentAvatar, AvatarPickerButton } from "@/components/AgentAvatar";
+import { ComposerAgentIcon } from "@/components/ComposerAgentIcon";
 import { Link } from "@/lib/routing";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -36,11 +38,13 @@ import {
 } from "@/components/ui/select";
 import { TeamCompositionCard, parseTeamRoles } from "@/components/TeamCompositionCard";
 import { CreateAgentDialog } from "@/shell/CreateAgentDialog";
-import { CreateAgentTeamDialog } from "@/shell/CreateAgentTeamDialog";
+import { CreateTeamPage } from "./CreateTeamPage";
 import {
   useCustomAgentConfig,
   useDeleteCustomAgent,
   useSaveCustomAgent,
+  usePatchCustomAgent,
+  useSquadAgents,
   type ManagedAgent,
 } from "@/hooks/useCustomAgents";
 import { useHosts, useHostModelOptions } from "@/hooks/useHosts";
@@ -50,6 +54,7 @@ import { CUSTOM_AGENT_DETAIL_ENTRY } from "@/pages/settings/search/catalog/custo
 import { settingsControlProps } from "@/pages/settings/search/settingsControl";
 import { settingsOverlayProps } from "@/pages/settings/search/settingsOwnership";
 import { cn } from "@/lib/utils";
+import type { AgentConfigPatch } from "@/lib/agentsApi";
 
 const BASE = "/settings/custom-agents";
 
@@ -90,6 +95,7 @@ export function AgentDetailView({
   onNavigateAgent,
 }: AgentDetailViewProps) {
   const save = useSaveCustomAgent();
+  const update = usePatchCustomAgent(agent.id);
   const remove = useDeleteCustomAgent();
   const { data: hosts = [] } = useHosts();
   const brainLabels = useBrainHarnessLabels();
@@ -100,6 +106,8 @@ export function AgentDetailView({
   const [cloneAgentOpen, setCloneAgentOpen] = useState(false);
   const [editTeamOpen, setEditTeamOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [editingName, setEditingName] = useState(false);
+  const [nameDraft, setNameDraft] = useState("");
 
   // Properties rail popovers
   const [runtimePopoverOpen, setRuntimePopoverOpen] = useState(false);
@@ -109,18 +117,24 @@ export function AgentDetailView({
   const [savingProp, setSavingProp] = useState<string | null>(null);
   const [propError, setPropError] = useState<string | null>(null);
 
-  const configQuery = useCustomAgentConfig(agent.id);
+  const configQuery = useCustomAgentConfig(agent.id, owned === true && editable);
+  const currentDisplayName = configQuery.data?.config?.display_name ?? agent.display_name ?? "";
+  const currentAvatar = configQuery.data?.config?.avatar ?? agent.avatar ?? "";
+  const displayTitle = currentDisplayName.trim() || agent.name;
   const instructions = configQuery.data?.config?.instructions ?? agent.instructions ?? "";
   const description = configQuery.data?.config?.description ?? agent.description ?? "";
   const currentModel = configQuery.data?.config?.model ?? (agent as { model?: string }).model ?? "";
   const currentHarness = configQuery.data?.config?.harness ?? agent.harness ?? "codex";
   const currentHostId =
-    (configQuery.data?.config as { host_id?: string } | undefined)?.host_id ?? "";
+    configQuery.data?.config?.host_id ?? (agent as { host_id?: string }).host_id ?? "";
 
   const currentHost = useMemo(
     () => hosts.find((h) => h.host_id === currentHostId) ?? null,
     [hosts, currentHostId],
   );
+  const effectiveProbeHostId =
+    currentHostId || hosts.find((h) => h.status === "online")?.host_id || "";
+  const probeHarness = currentHarness === "codex" ? "codex-native" : currentHarness;
 
   const {
     data: hostModels = [],
@@ -128,15 +142,32 @@ export function AgentDetailView({
     refetch: refetchModels,
     isFetching: fetchingModels,
   } = useHostModelOptions(
-    currentHostId || null,
-    currentHarness,
-    Boolean(currentHostId) && (modelPopoverOpen || settingsOpen),
+    effectiveProbeHostId || null,
+    probeHarness,
+    Boolean(effectiveProbeHostId) && (modelPopoverOpen || settingsOpen),
   );
 
   const teamRoles = useMemo(
     () => parseTeamRoles(instructions, description),
     [instructions, description],
   );
+
+  const squadSourceIds = useMemo(() => {
+    const squad = configQuery.data?.config.squad;
+    return squad ? [squad.leader_id, ...squad.member_ids] : [];
+  }, [configQuery.data?.config.squad]);
+  const squadSources = useSquadAgents(squadSourceIds);
+  const displayedTeamRoles = teamRoles?.map((role, index) => {
+    const source = squadSources[index]?.data;
+    return source
+      ? {
+          ...role,
+          agentId: source.id,
+          avatar: source.avatar,
+          roleName: `${source.display_name?.trim() || source.name}${index === 0 ? " (Leader)" : ""}`,
+        }
+      : role;
+  });
 
   const isTeam = useMemo(() => {
     if (teamRoles) return true;
@@ -168,21 +199,53 @@ export function AgentDetailView({
     if (propKey) setSavingProp(propKey);
     setPropError(null);
     try {
-      await save.mutateAsync({
-        name: agent.name,
-        description: patch.description !== undefined ? patch.description : description || undefined,
-        instructions:
-          patch.instructions !== undefined ? patch.instructions : instructions || undefined,
-        harness: patch.harness ?? currentHarness,
-        model: patch.model ?? (currentModel || "default"),
-        hostId: patch.hostId !== undefined ? patch.hostId : currentHostId || undefined,
-        mcpServers:
-          patch.mcpServers !== undefined
-            ? patch.mcpServers
-            : existingMcpInputs.length > 0
-              ? existingMcpInputs
-              : undefined,
-      });
+      const revision = configQuery.data;
+      if (!revision) throw new Error("Load the agent configuration before saving.");
+      const changes: AgentConfigPatch = {};
+      const fields = {
+        displayName: "display_name",
+        avatar: "avatar",
+        description: "description",
+        instructions: "instructions",
+        harness: "harness",
+        model: "model",
+        hostId: "host_id",
+      } as const;
+      for (const [draftKey, configKey] of Object.entries(fields)) {
+        const value = patch[draftKey as keyof typeof fields];
+        if (value !== undefined && value !== (revision.config[configKey] ?? "")) {
+          Object.assign(changes, { [configKey]: value });
+        }
+      }
+      if (patch.mcpServers !== undefined) {
+        const servers: NonNullable<AgentConfigPatch["mcp_servers"]> = {};
+        const original = revision.config.mcp_servers;
+        for (const [name, server] of Object.entries(original)) {
+          if (server.editable && !patch.mcpServers.some((item) => item.name === name))
+            servers[name] = null;
+        }
+        for (const server of patch.mcpServers) {
+          const before = original[server.name];
+          if (before && !before.editable) continue;
+          const next =
+            server.transport === "http"
+              ? { transport: server.transport, url: server.url }
+              : { transport: server.transport, command: server.command, args: server.args ?? [] };
+          if (
+            !before ||
+            Object.entries(next).some(
+              ([key, value]) =>
+                JSON.stringify(value) !== JSON.stringify(before[key as keyof typeof before]),
+            )
+          ) {
+            servers[server.name] = next;
+          }
+        }
+        if (Object.keys(servers).length) changes.mcp_servers = servers;
+      }
+      if (Object.keys(changes).length) {
+        await update.mutateAsync({ etag: revision.etag, patch: changes });
+      }
       await configQuery.refetch();
     } catch (err) {
       setPropError(err instanceof Error ? err.message : "Failed to update agent.");
@@ -207,7 +270,7 @@ export function AgentDetailView({
     if (!q) return hostModels;
     return hostModels.filter(
       (m) =>
-        m.label.toLowerCase().includes(q) ||
+        (m.displayName ?? m.id).toLowerCase().includes(q) ||
         m.id.toLowerCase().includes(q) ||
         (m.model && m.model.toLowerCase().includes(q)),
     );
@@ -215,8 +278,58 @@ export function AgentDetailView({
 
   const harnessEntries = useMemo(() => Object.entries(brainLabels), [brainLabels]);
 
+  if (editTeamOpen || cloneTeamOpen) {
+    const isClone = cloneTeamOpen;
+    const parsedRoles = teamRoles ?? [];
+    const leaderRole = parsedRoles[0];
+    const memberRoles = parsedRoles.slice(1);
+    return (
+      <CreateTeamPage
+        initialIdentifier={isClone ? `my-${agent.name}` : agent.name}
+        initialDisplayName={isClone ? `My ${displayTitle}` : displayTitle}
+        initialAvatar={currentAvatar}
+        initialDescription={
+          isClone ? description || `Custom team based on ${displayTitle}` : description || ""
+        }
+        initialLeaderName={
+          configQuery.data?.config.squad?.leader_id ??
+          leaderRole?.roleName.replace(/\s*\(Leader\)\s*$/i, "") ??
+          ""
+        }
+        initialMemberNames={
+          configQuery.data?.config.squad?.member_ids ?? memberRoles.map((r) => r.roleName)
+        }
+        initialHarness={currentHarness || "codex"}
+        initialModel={currentModel || ""}
+        initialHostId={currentHostId}
+        isEditMode={!isClone}
+        onCancel={() => {
+          setEditTeamOpen(false);
+          setCloneTeamOpen(false);
+        }}
+        onSave={async (input) => {
+          if (isClone) {
+            const newAgent = await save.mutateAsync(input);
+            setCloneTeamOpen(false);
+            onNavigateAgent(newAgent.id);
+          } else {
+            await save.mutateAsync({
+              ...input,
+              name: agent.name,
+              squad: input.squad
+                ? { ...input.squad, agentId: agent.id, etag: configQuery.data?.etag }
+                : undefined,
+            });
+            await configQuery.refetch();
+            setEditTeamOpen(false);
+          }
+        }}
+      />
+    );
+  }
+
   return (
-    <div className="space-y-5">
+    <div className="space-y-5 px-6 md:px-8 py-6">
       {/* Breadcrumb + Top Actions */}
       <div className="flex items-center justify-between gap-3 border-b border-border pb-3">
         <nav aria-label="Breadcrumb" className="flex items-center gap-1.5 text-xs min-w-0">
@@ -230,16 +343,16 @@ export function AgentDetailView({
           <ChevronRightIcon className="size-3.5 text-muted-foreground/60 shrink-0" aria-hidden />
           <span className="inline-flex items-center gap-1.5 font-medium text-foreground truncate">
             {isTeam ? (
-              <UsersIcon className="size-3.5 text-muted-foreground shrink-0" aria-hidden />
+              <UsersIcon className="size-3.5 text-primary shrink-0" aria-hidden />
             ) : (
-              <BotIcon className="size-3.5 text-muted-foreground shrink-0" aria-hidden />
+              <BotIcon className="size-3.5 text-status-green shrink-0" aria-hidden />
             )}
-            <span className="truncate">{agent.name}</span>
+            <span className="truncate">{displayTitle}</span>
           </span>
         </nav>
 
         <div className="flex items-center gap-2 shrink-0">
-          {!canEdit && (
+          {!canEdit && !agent.division_shared && (
             <Button
               size="sm"
               onClick={() => (isTeam ? setCloneTeamOpen(true) : setCloneAgentOpen(true))}
@@ -256,7 +369,7 @@ export function AgentDetailView({
               onClick={() => (isTeam ? setEditTeamOpen(true) : setSettingsOpen(true))}
               className="gap-1.5"
             >
-              <SlidersHorizontalIcon className="size-3.5" />
+              <SlidersHorizontalIcon className="size-3.5 text-link" />
               {isTeam ? "Edit Team Roles" : "All settings"}
             </Button>
           )}
@@ -284,28 +397,106 @@ export function AgentDetailView({
         <div className="min-w-0 space-y-6">
           {/* Identity Header */}
           <div className="flex items-start gap-3.5">
-            <div className="relative flex size-11 shrink-0 items-center justify-center rounded-xl border border-border bg-card">
-              {isTeam ? (
-                <UsersIcon className="size-5 text-foreground" aria-hidden />
-              ) : (
-                <BotIcon className="size-5 text-foreground" aria-hidden />
-              )}
-              <span
+            {canEdit ? (
+              <div
                 className={cn(
-                  "absolute -bottom-0.5 -right-0.5 size-2.5 rounded-full ring-2 ring-background",
-                  hostOnline ? "bg-emerald-500" : "bg-muted-foreground/50",
+                  "relative shrink-0",
+                  isTeam
+                    ? "[&>button]:bg-primary/10 [&>button]:text-primary"
+                    : "[&>button]:bg-status-green/10 [&>button]:text-status-green",
                 )}
-              />
-            </div>
+              >
+                <AvatarPickerButton
+                  value={currentAvatar}
+                  isTeam={isTeam}
+                  onChange={(next) =>
+                    void saveAgentPatch({ avatar: next }, "avatar").catch(() => {})
+                  }
+                />
+                <span
+                  className={cn(
+                    "pointer-events-none absolute bottom-0 right-0 size-2.5 rounded-full ring-2 ring-background",
+                    hostOnline ? "bg-emerald-500" : "bg-muted-foreground/50",
+                  )}
+                />
+              </div>
+            ) : (
+              <div
+                className={cn(
+                  "relative flex size-11 shrink-0 items-center justify-center rounded-xl border",
+                  isTeam
+                    ? "border-primary/20 bg-primary/10 text-primary"
+                    : "border-status-green/20 bg-status-green/10 text-status-green",
+                )}
+              >
+                <AgentAvatar avatar={currentAvatar} isTeam={isTeam} className="size-5" />
+                <span
+                  className={cn(
+                    "absolute -bottom-0.5 -right-0.5 size-2.5 rounded-full ring-2 ring-background",
+                    hostOnline ? "bg-emerald-500" : "bg-muted-foreground/50",
+                  )}
+                />
+              </div>
+            )}
             <div className="min-w-0 flex-1">
               <div className="flex items-center gap-2 flex-wrap">
-                <h1 className="text-xl font-semibold text-foreground break-words">{agent.name}</h1>
+                {editingName && canEdit ? (
+                  <form
+                    className="flex items-center gap-2"
+                    onSubmit={async (e) => {
+                      e.preventDefault();
+                      await saveAgentPatch({ displayName: nameDraft.trim() }, "name");
+                      setEditingName(false);
+                    }}
+                  >
+                    <Input
+                      value={nameDraft}
+                      onChange={(e) => setNameDraft(e.target.value)}
+                      placeholder={agent.name}
+                      autoFocus
+                      className="h-8 w-56 text-sm font-semibold"
+                    />
+                    <Button type="submit" size="xs" loading={savingProp === "name"}>
+                      Save
+                    </Button>
+                    <Button
+                      type="button"
+                      size="xs"
+                      variant="ghost"
+                      onClick={() => setEditingName(false)}
+                    >
+                      Cancel
+                    </Button>
+                  </form>
+                ) : (
+                  <>
+                    <h1 className="text-xl font-semibold text-foreground break-words">
+                      {displayTitle}
+                    </h1>
+                    {canEdit && (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon"
+                        aria-label="Edit agent name"
+                        onClick={() => {
+                          setNameDraft(currentDisplayName || agent.name);
+                          setEditingName(true);
+                        }}
+                        className="size-6 text-muted-foreground hover:text-foreground"
+                      >
+                        <PencilIcon className="size-3.5" />
+                      </Button>
+                    )}
+                  </>
+                )}
                 <span className="rounded-md border border-border bg-muted px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
                   {isTeam ? "Team" : "Single Agent"}
                 </span>
               </div>
               <p className="mt-1 text-xs text-muted-foreground leading-relaxed">
-                {description || (isTeam ? "Multi-role orchestrated agent team." : "No description.")}
+                {description ||
+                  (isTeam ? "Multi-role orchestrated agent team." : "No description.")}
               </p>
             </div>
           </div>
@@ -314,9 +505,9 @@ export function AgentDetailView({
           {isTeam && teamRoles && (
             <TeamCompositionCard
               agentName={agent.name}
-              roles={teamRoles}
+              roles={displayedTeamRoles ?? teamRoles}
               canEdit={canEdit}
-              onCustomize={() => setCloneTeamOpen(true)}
+              onCustomize={agent.division_shared ? undefined : () => setCloneTeamOpen(true)}
               onEditRoles={canEdit ? () => setEditTeamOpen(true) : undefined}
             />
           )}
@@ -411,9 +602,11 @@ export function AgentDetailView({
               ? editable
                 ? "Changes apply to sessions on their next turn."
                 : "Update the server to enable configuration editing."
-              : owned === false
-                ? "Server-provided agents are read-only. Customize to create an editable copy."
-                : "Ownership information is unavailable."}
+              : agent.division_shared
+                ? "Assigned to your division. Contact an administrator to change this agent."
+                : owned === false
+                  ? "Server-provided agents are read-only. Customize to create an editable copy."
+                  : "Ownership information is unavailable."}
           </p>
         </div>
 
@@ -424,9 +617,7 @@ export function AgentDetailView({
         >
           <div className="flex items-center justify-between">
             <h2 className="text-xs font-medium text-muted-foreground">Properties</h2>
-            {savingProp && (
-              <span className="text-[11px] text-muted-foreground">Saving…</span>
-            )}
+            {savingProp && <span className="text-[11px] text-muted-foreground">Saving…</span>}
           </div>
 
           {propError && (
@@ -450,9 +641,9 @@ export function AgentDetailView({
               </dd>
             </div>
 
-            {/* Runtime (Editable 2-level Picker) */}
+            {/* Runner (Editable 2-level Picker) */}
             <div className="grid grid-cols-[84px_1fr] items-center gap-2 relative">
-              <dt className="text-muted-foreground">Runtime</dt>
+              <dt className="text-muted-foreground">Runner</dt>
               <dd className="min-w-0">
                 {canEdit ? (
                   <button
@@ -463,9 +654,12 @@ export function AgentDetailView({
                       setRuntimePopoverOpen((v) => !v);
                     }}
                     className="flex w-full items-center gap-1.5 rounded-md px-1.5 py-1 -mx-1.5 text-left font-medium text-foreground hover:bg-muted/60 transition-colors cursor-pointer"
-                    title="Change runtime host & harness"
+                    title="Change runner host & harness"
                   >
-                    <CpuIcon className="size-3.5 text-muted-foreground shrink-0" aria-hidden />
+                    <ComposerAgentIcon
+                      agent={{ name: currentHarness, harness: currentHarness }}
+                      className="size-3.5 shrink-0"
+                    />
                     <span className="truncate">
                       {resolvedHarnessLabel}
                       {currentHost ? ` · ${currentHost.name}` : ""}
@@ -479,7 +673,7 @@ export function AgentDetailView({
                 )}
 
                 {runtimePopoverOpen && canEdit && (
-                  <div className="absolute right-0 top-full z-40 mt-1 w-64 rounded-lg border border-border bg-popover p-1.5 shadow-lg">
+                  <div className="absolute right-0 top-full z-40 mt-1 w-64 rounded-[10px] border border-border bg-card p-1.5 shadow-xl">
                     {runtimeDrillHostId === null ? (
                       <div className="space-y-1">
                         <div className="px-2 py-1 text-[11px] font-medium text-muted-foreground">
@@ -559,7 +753,10 @@ export function AgentDetailView({
                                 className="flex w-full items-center justify-between gap-2 rounded-md px-2 py-1.5 text-xs hover:bg-muted/60 cursor-pointer"
                               >
                                 <span className="flex items-center gap-2">
-                                  <CpuIcon className="size-3.5 text-muted-foreground" />
+                                  <ComposerAgentIcon
+                                    agent={{ name: id, harness: id }}
+                                    className="size-3.5 shrink-0"
+                                  />
                                   <span>{label}</span>
                                 </span>
                                 {active && <CheckIcon className="size-3.5 text-primary" />}
@@ -603,7 +800,7 @@ export function AgentDetailView({
                 )}
 
                 {modelPopoverOpen && canEdit && (
-                  <div className="absolute right-0 top-full z-40 mt-1 w-72 rounded-lg border border-border bg-popover shadow-lg overflow-hidden">
+                  <div className="absolute right-0 top-full z-40 mt-1 w-72 rounded-[10px] border border-border bg-card shadow-xl overflow-hidden">
                     <div className="flex items-center gap-1.5 border-b border-border px-2.5 py-1.5">
                       <SearchIcon className="size-3 text-muted-foreground shrink-0" />
                       <input
@@ -613,7 +810,7 @@ export function AgentDetailView({
                         onChange={(e) => setModelSearch(e.target.value)}
                         className="min-w-0 flex-1 bg-transparent text-xs outline-none"
                       />
-                      {currentHostId && (
+                      {effectiveProbeHostId && (
                         <button
                           type="button"
                           aria-label="Refresh models"
@@ -669,7 +866,7 @@ export function AgentDetailView({
                               )}
                             >
                               <div className="min-w-0">
-                                <div className="font-medium truncate">{m.label}</div>
+                                <div className="font-medium truncate">{m.displayName ?? m.id}</div>
                                 <div className="font-mono text-[10px] text-muted-foreground truncate">
                                   {id}
                                 </div>
@@ -682,6 +879,14 @@ export function AgentDetailView({
                     </div>
                   </div>
                 )}
+              </dd>
+            </div>
+
+            {/* Identifier */}
+            <div className="grid grid-cols-[84px_1fr] items-center gap-2">
+              <dt className="text-muted-foreground">Identifier</dt>
+              <dd className="font-mono text-[11px] font-medium text-foreground truncate">
+                {agent.name}
               </dd>
             </div>
 
@@ -708,6 +913,7 @@ export function AgentDetailView({
             </div>
           </dl>
 
+          {canEdit && <AgentDivisionAccess agentId={agent.id} />}
           {canEdit && (
             <div className="border-t border-border pt-3">
               <button
@@ -716,7 +922,7 @@ export function AgentDetailView({
                 className="flex w-full items-center justify-between rounded-md px-1.5 py-1.5 text-xs font-medium text-foreground hover:bg-muted/60 transition-colors cursor-pointer"
               >
                 <span className="flex items-center gap-2">
-                  <SlidersHorizontalIcon className="size-3.5 text-muted-foreground" />
+                  <SlidersHorizontalIcon className="size-3.5 text-link" />
                   <span>All settings</span>
                 </span>
                 <ChevronRightIcon className="size-3.5 text-muted-foreground" />
@@ -732,12 +938,18 @@ export function AgentDetailView({
           open={settingsOpen}
           onOpenChange={setSettingsOpen}
           agentName={agent.name}
+          initialDisplayName={currentDisplayName}
+          initialAvatar={currentAvatar}
           initialDescription={description}
           initialInstructions={instructions}
           initialHostId={currentHostId}
           initialHarness={currentHarness}
           initialModel={currentModel}
           initialMcpServers={existingMcpInputs}
+          onReload={async () => {
+            const result = await configQuery.refetch();
+            if (result.error) throw result.error;
+          }}
           onSave={async (draft) => {
             await saveAgentPatch(draft);
             setSettingsOpen(false);
@@ -745,36 +957,7 @@ export function AgentDetailView({
         />
       )}
 
-      {/* Team & Clone Dialogs */}
-      <CreateAgentTeamDialog
-        open={cloneTeamOpen}
-        onOpenChange={setCloneTeamOpen}
-        initialName={`my-${agent.name}`}
-        initialDescription={description || `Custom team based on ${agent.name}`}
-        initialRoles={teamRoles || undefined}
-        initialHarness={currentHarness || "codex"}
-        initialModel={currentModel || ""}
-        onCreate={async (input) => {
-          const newAgent = await save.mutateAsync(input);
-          onNavigateAgent(newAgent.id);
-        }}
-      />
-
-      <CreateAgentTeamDialog
-        open={editTeamOpen}
-        onOpenChange={setEditTeamOpen}
-        initialName={agent.name}
-        initialDescription={description || ""}
-        initialRoles={teamRoles || undefined}
-        initialHarness={currentHarness || "codex"}
-        initialModel={currentModel || ""}
-        isEditMode
-        onCreate={async (input) => {
-          await save.mutateAsync({ ...input, name: agent.name });
-          await configQuery.refetch();
-          setEditTeamOpen(false);
-        }}
-      />
+      {/* Clone Single Agent Dialog */}
 
       <CreateAgentDialog
         open={cloneAgentOpen}
@@ -812,7 +995,8 @@ export function AgentDetailView({
               ) : (
                 <span className="flex flex-col gap-2">
                   <span>
-                    {agent.name} is used by {inUse} existing {inUse === "1" ? "session" : "sessions"}.
+                    {agent.name} is used by {inUse} existing{" "}
+                    {inUse === "1" ? "session" : "sessions"}.
                   </span>
                   <span>Deleting it will also delete those sessions.</span>
                 </span>
@@ -854,8 +1038,11 @@ export function AgentDetailView({
 
 function AgentSettingsDialog({
   open,
-  onOpenChange,
+  onOpenChange: closeDialog,
+  onReload,
   agentName,
+  initialDisplayName,
+  initialAvatar,
   initialDescription,
   initialInstructions,
   initialHostId,
@@ -866,7 +1053,10 @@ function AgentSettingsDialog({
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  onReload: () => Promise<void>;
   agentName: string;
+  initialDisplayName: string;
+  initialAvatar: string;
   initialDescription: string;
   initialInstructions: string;
   initialHostId: string;
@@ -876,6 +1066,8 @@ function AgentSettingsDialog({
   onSave: (patch: Partial<AgentBundleInput>) => Promise<void>;
 }) {
   const [category, setCategory] = useState<"general" | "mcp">("general");
+  const [avatar, setAvatar] = useState(initialAvatar);
+  const [displayName, setDisplayName] = useState(initialDisplayName);
   const [description, setDescription] = useState(initialDescription);
   const [instructions, setInstructions] = useState(initialInstructions);
   const [hostId, setHostId] = useState(initialHostId);
@@ -883,26 +1075,52 @@ function AgentSettingsDialog({
   const [model, setModel] = useState(initialModel);
   const [mcpEntries, setMcpEntries] = useState<MCPDraftEntry[]>([]);
   const [nextKey, setNextKey] = useState(0);
+  const [modelMenuOpen, setModelMenuOpen] = useState(false);
+  const [modelSearch, setModelSearch] = useState("");
   const [saving, setSaving] = useState(false);
+  const [discardOpen, setDiscardOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const { data: hosts = [] } = useHosts();
   const brainLabels = useBrainHarnessLabels();
-  const { data: hostModels = [] } = useHostModelOptions(
-    hostId || null,
-    harness,
-    open && Boolean(hostId),
+  const effectiveProbeHostId = hostId || hosts.find((h) => h.status === "online")?.host_id || "";
+  const probeHarness = harness === "codex" ? "codex-native" : harness;
+  const {
+    data: hostModels = [],
+    isLoading: loadingModels,
+    refetch: refetchModels,
+    isFetching: fetchingModels,
+  } = useHostModelOptions(
+    effectiveProbeHostId || null,
+    probeHarness,
+    open && Boolean(effectiveProbeHostId),
   );
+
+  const filteredModalModels = useMemo(() => {
+    const q = modelSearch.trim().toLowerCase();
+    if (!q) return hostModels;
+    return hostModels.filter(
+      (m) =>
+        (m.displayName ?? m.id).toLowerCase().includes(q) ||
+        m.id.toLowerCase().includes(q) ||
+        (m.model && m.model.toLowerCase().includes(q)),
+    );
+  }, [hostModels, modelSearch]);
 
   // Sync draft when dialog opens
   useEffect(() => {
     if (!open) return;
     setCategory("general");
+    setDiscardOpen(false);
+    setAvatar(initialAvatar);
+    setDisplayName(initialDisplayName);
     setDescription(initialDescription);
     setInstructions(initialInstructions);
     setHostId(initialHostId);
     setHarness(initialHarness);
     setModel(initialModel);
+    setModelMenuOpen(false);
+    setModelSearch("");
     setMcpEntries(
       initialMcpServers.map((m, idx) => ({
         key: idx,
@@ -917,6 +1135,8 @@ function AgentSettingsDialog({
     setError(null);
   }, [
     open,
+    initialAvatar,
+    initialDisplayName,
     initialDescription,
     initialInstructions,
     initialHostId,
@@ -924,6 +1144,31 @@ function AgentSettingsDialog({
     initialModel,
     initialMcpServers,
   ]);
+
+  const dirty =
+    avatar !== initialAvatar ||
+    displayName !== initialDisplayName ||
+    description !== initialDescription ||
+    instructions !== initialInstructions ||
+    hostId !== initialHostId ||
+    harness !== initialHarness ||
+    model !== initialModel ||
+    JSON.stringify(mcpEntries.map(({ key: _key, ...entry }) => entry)) !==
+      JSON.stringify(
+        initialMcpServers.map((entry) => ({
+          name: entry.name,
+          transport: entry.transport,
+          url: entry.url ?? "",
+          command: entry.command ?? "",
+          args: (entry.args ?? []).join(" "),
+        })),
+      );
+
+  function onOpenChange(value: boolean) {
+    if (saving) return;
+    if (!value && dirty) setDiscardOpen(true);
+    else closeDialog(value);
+  }
 
   async function handleSave() {
     setSaving(true);
@@ -934,27 +1179,32 @@ function AgentSettingsDialog({
         const name = e.name.trim();
         if (!name) continue;
         if (e.transport === "stdio") {
-          if (!e.command.trim()) continue;
+          if (!e.command.trim()) throw new Error(`Enter a command for ${name}.`);
           mcpServers.push({
             name,
             transport: "stdio",
             command: e.command.trim(),
-            args: e.args
-              .split(/\s+/)
-              .map((a) => a.trim())
-              .filter(Boolean),
+            args:
+              initialMcpServers.find((server) => server.name === name)?.args?.join(" ") === e.args
+                ? initialMcpServers.find((server) => server.name === name)!.args
+                : e.args
+                    .split(/\s+/)
+                    .map((a) => a.trim())
+                    .filter(Boolean),
           });
         } else {
-          if (!e.url.trim()) continue;
+          if (!e.url.trim()) throw new Error(`Enter a URL for ${name}.`);
           mcpServers.push({ name, transport: "http", url: e.url.trim() });
         }
       }
       await onSave({
-        description: description.trim() || undefined,
-        instructions: instructions.trim() || undefined,
-        hostId: hostId || undefined,
+        avatar,
+        displayName: displayName.trim(),
+        description: description.trim(),
+        instructions,
+        hostId,
         harness,
-        model: model.trim() || "default",
+        model: model === initialModel ? undefined : model.trim() || "default",
         mcpServers,
       });
     } catch (err) {
@@ -966,17 +1216,17 @@ function AgentSettingsDialog({
 
   return (
     <Dialog open={open} onOpenChange={(v) => !saving && onOpenChange(v)}>
-      <DialogContent className="sm:max-w-3xl p-0 gap-0 overflow-hidden">
-        <DialogHeader className="border-b border-border px-5 py-3.5">
+      <DialogContent className="!flex flex-col !rounded-xl h-[min(640px,calc(100vh-4rem))] sm:max-w-4xl p-0 gap-0 overflow-hidden bg-card">
+        <DialogHeader className="border-b border-border px-5 py-3.5 shrink-0">
           <DialogTitle className="text-sm font-semibold">Settings</DialogTitle>
           <DialogDescription className="text-xs">{agentName}</DialogDescription>
         </DialogHeader>
 
-        <div className="grid grid-cols-1 sm:grid-cols-[170px_1fr] min-h-[380px] max-h-[70vh]">
+        <div className="grid grid-cols-1 sm:grid-cols-[170px_1fr] flex-1 min-h-0 overflow-hidden">
           {/* Left Category Nav */}
           <nav
             aria-label="Settings categories"
-            className="border-b sm:border-b-0 sm:border-r border-border p-2.5 flex sm:flex-col gap-1 bg-muted/20"
+            className="border-b sm:border-b-0 sm:border-r border-border p-2.5 flex sm:flex-col gap-1 bg-muted/20 shrink-0"
           >
             <button
               type="button"
@@ -1005,7 +1255,7 @@ function AgentSettingsDialog({
           </nav>
 
           {/* Right Form Area */}
-          <div className="overflow-y-auto p-5 space-y-5">
+          <div className="overflow-y-auto min-h-0 p-5 space-y-5">
             {error && (
               <p
                 role="alert"
@@ -1020,9 +1270,33 @@ function AgentSettingsDialog({
                 <section className="space-y-2">
                   <h3 className="text-xs font-medium text-muted-foreground">Profile</h3>
                   <div className="rounded-xl border border-border divide-y divide-border">
+                    <div className="flex items-center justify-between gap-2 p-3">
+                      <span className="text-xs font-medium text-foreground">Avatar</span>
+                      <AvatarPickerButton value={avatar} onChange={setAvatar} size="sm" />
+                    </div>
                     <div className="grid grid-cols-1 sm:grid-cols-[130px_1fr] items-center gap-2 p-3">
-                      <span className="text-xs font-medium text-foreground">Name</span>
-                      <Input value={agentName} readOnly disabled className="h-8 text-xs" />
+                      <label
+                        htmlFor="settings-agent-display-name"
+                        className="text-xs font-medium text-foreground"
+                      >
+                        Display name
+                      </label>
+                      <Input
+                        id="settings-agent-display-name"
+                        value={displayName}
+                        placeholder={agentName}
+                        onChange={(e) => setDisplayName(e.target.value)}
+                        className="h-8 text-xs"
+                      />
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-[130px_1fr] items-center gap-2 p-3">
+                      <span className="text-xs font-medium text-foreground">Identifier</span>
+                      <Input
+                        value={agentName}
+                        readOnly
+                        disabled
+                        className="h-8 text-xs font-mono"
+                      />
                     </div>
                     <div className="grid grid-cols-1 sm:grid-cols-[130px_1fr] items-start gap-2 p-3">
                       <label
@@ -1052,7 +1326,7 @@ function AgentSettingsDialog({
                         rows={4}
                         value={instructions}
                         onChange={(e) => setInstructions(e.target.value)}
-                        className="font-mono text-xs min-h-[90px]"
+                        className="font-mono text-xs h-28 max-h-40 resize-y"
                       />
                     </div>
                   </div>
@@ -1075,7 +1349,7 @@ function AgentSettingsDialog({
                           {hosts.map((h) => (
                             <SelectItem key={h.host_id} value={h.host_id}>
                               <span className="flex items-center gap-2">
-                                <ServerIcon className="size-3 text-muted-foreground" />
+                                <ServerIcon className="size-3 text-link" />
                                 <span>{h.name}</span>
                                 <span className="text-[10px] text-muted-foreground">
                                   ({h.status})
@@ -1103,41 +1377,108 @@ function AgentSettingsDialog({
                       </Select>
                     </div>
 
-                    <div className="grid grid-cols-1 sm:grid-cols-[130px_1fr] items-center gap-2 p-3">
+                    <div className="grid grid-cols-1 sm:grid-cols-[130px_1fr] items-center gap-2 p-3 relative">
                       <label
                         htmlFor="settings-agent-model"
                         className="text-xs font-medium text-foreground"
                       >
                         Model
                       </label>
-                      <div className="space-y-1.5">
-                        <Input
-                          id="settings-agent-model"
-                          value={model}
-                          onChange={(e) => setModel(e.target.value)}
-                          placeholder="Model ID"
-                          className="h-8 text-xs font-mono"
-                        />
-                        {hostModels.length > 0 && (
-                          <div className="flex flex-wrap gap-1">
-                            {hostModels.slice(0, 5).map((m) => {
-                              const id = m.id || m.model || "";
-                              return (
-                                <button
-                                  key={id}
-                                  type="button"
-                                  onClick={() => setModel(id)}
-                                  className={cn(
-                                    "rounded border px-1.5 py-0.5 text-[10px] font-mono transition-colors cursor-pointer",
-                                    model === id
-                                      ? "border-primary bg-primary/10 text-foreground"
-                                      : "border-border text-muted-foreground hover:text-foreground",
-                                  )}
-                                >
-                                  {id}
-                                </button>
-                              );
-                            })}
+                      <div className="relative">
+                        <div className="flex items-center gap-1.5">
+                          <Input
+                            id="settings-agent-model"
+                            value={model}
+                            onFocus={() => setModelMenuOpen(true)}
+                            onChange={(e) => {
+                              setModel(e.target.value);
+                              setModelSearch(e.target.value);
+                              setModelMenuOpen(true);
+                            }}
+                            placeholder="Select or type model ID…"
+                            className="h-8 text-xs font-mono flex-1"
+                          />
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            onClick={() => setModelMenuOpen((v) => !v)}
+                            className="h-8 px-2.5 text-xs shrink-0"
+                          >
+                            {modelMenuOpen ? "Close" : `Browse (${hostModels.length})`}
+                          </Button>
+                          {effectiveProbeHostId && (
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="icon"
+                              aria-label="Refresh models"
+                              disabled={fetchingModels}
+                              onClick={() => void refetchModels()}
+                              className="size-8 shrink-0"
+                            >
+                              <RefreshCwIcon
+                                className={cn("size-3.5", fetchingModels && "animate-spin")}
+                              />
+                            </Button>
+                          )}
+                        </div>
+
+                        {modelMenuOpen && (
+                          <div className="mt-1.5 rounded-[10px] border border-border bg-card shadow-xl overflow-hidden">
+                            <div className="flex items-center gap-1.5 border-b border-border px-2.5 py-1.5">
+                              <SearchIcon className="size-3 text-muted-foreground shrink-0" />
+                              <input
+                                type="search"
+                                placeholder="Search or filter models…"
+                                value={modelSearch}
+                                onChange={(e) => setModelSearch(e.target.value)}
+                                className="min-w-0 flex-1 bg-transparent text-xs outline-none"
+                              />
+                            </div>
+                            <div className="max-h-52 overflow-y-auto p-1">
+                              {loadingModels ? (
+                                <p className="px-2.5 py-3 text-xs text-muted-foreground">
+                                  Loading models…
+                                </p>
+                              ) : filteredModalModels.length === 0 ? (
+                                <p className="px-2.5 py-3 text-xs text-muted-foreground">
+                                  No probed models match. Type a custom model ID above.
+                                </p>
+                              ) : (
+                                filteredModalModels.map((m) => {
+                                  const id = m.id || m.model || "";
+                                  const active = model === id;
+                                  return (
+                                    <button
+                                      key={id}
+                                      type="button"
+                                      onClick={() => {
+                                        setModel(id);
+                                        setModelSearch("");
+                                        setModelMenuOpen(false);
+                                      }}
+                                      className={cn(
+                                        "flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-left text-xs hover:bg-muted/60 cursor-pointer",
+                                        active && "bg-muted",
+                                      )}
+                                    >
+                                      <div className="min-w-0">
+                                        <div className="font-medium truncate">
+                                          {m.displayName ?? m.id}
+                                        </div>
+                                        <div className="font-mono text-[10px] text-muted-foreground truncate">
+                                          {id}
+                                        </div>
+                                      </div>
+                                      {active && (
+                                        <CheckIcon className="size-3.5 text-primary shrink-0" />
+                                      )}
+                                    </button>
+                                  );
+                                })
+                              )}
+                            </div>
                           </div>
                         )}
                       </div>
@@ -1207,9 +1548,7 @@ function AgentSettingsDialog({
                             value={entry.transport}
                             onValueChange={(v: "http" | "stdio") =>
                               setMcpEntries((prev) =>
-                                prev.map((m) =>
-                                  m.key === entry.key ? { ...m, transport: v } : m,
-                                ),
+                                prev.map((m) => (m.key === entry.key ? { ...m, transport: v } : m)),
                               )
                             }
                           >
@@ -1284,7 +1623,33 @@ function AgentSettingsDialog({
           </div>
         </div>
 
-        <DialogFooter className="border-t border-border px-5 py-3 bg-card">
+        {discardOpen && (
+          <div role="alert" className="border-t border-border px-5 py-3 text-xs">
+            Discard unsaved changes?
+            <Button variant="ghost" size="sm" onClick={() => setDiscardOpen(false)}>
+              Keep editing
+            </Button>
+            <Button variant="destructive" size="sm" onClick={() => closeDialog(false)}>
+              Discard changes
+            </Button>
+          </div>
+        )}
+        {error && (
+          <Button
+            variant="link"
+            onClick={async () => {
+              try {
+                await onReload();
+                setError(null);
+              } catch (err) {
+                setError(err instanceof Error ? err.message : "Reload failed");
+              }
+            }}
+          >
+            Reload latest (discard draft)
+          </Button>
+        )}
+        <footer className="flex items-center justify-end gap-2 border-t border-border px-5 py-3.5 bg-card shrink-0">
           <Button
             type="button"
             variant="ghost"
@@ -1297,13 +1662,14 @@ function AgentSettingsDialog({
           <Button
             type="button"
             size="sm"
+            disabled={saving || !dirty}
             loading={saving}
             onClick={() => void handleSave()}
             className="font-medium"
           >
             Save changes
           </Button>
-        </DialogFooter>
+        </footer>
       </DialogContent>
     </Dialog>
   );

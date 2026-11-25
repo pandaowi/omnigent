@@ -27,11 +27,16 @@ from omnigent.entities import Agent
 from omnigent.errors import OmnigentError
 from omnigent.runtime.agent_cache import AgentCache
 from omnigent.server.auth import LEVEL_EDIT, UnifiedAuthProvider
-from omnigent.server.routes._session_create_validation import require_user_agent_visible
+from omnigent.server.organization_store import get_organization_store
+from omnigent.server.routes._session_create_validation import (
+    require_user_agent_visible,
+    validate_session_agent,
+)
 from omnigent.server.routes.builtin_agents import create_builtin_agents_router
 from omnigent.stores.agent_store.sqlalchemy_store import SqlAlchemyAgentStore
 from omnigent.stores.artifact_store.local import LocalArtifactStore
 from omnigent.stores.conversation_store.sqlalchemy_store import SqlAlchemyConversationStore
+from omnigent.stores.permission_store.sqlalchemy_store import SqlAlchemyPermissionStore
 from tests._helpers.session import bundle_files
 from tests.server.helpers import build_agent_bundle
 
@@ -55,7 +60,12 @@ def conversation_store(db_uri: str) -> SqlAlchemyConversationStore:
 
 
 def _app(
-    agent_store, artifact_store, tmp_path: Path, auth_provider, conversation_store=None
+    agent_store,
+    artifact_store,
+    tmp_path: Path,
+    auth_provider,
+    conversation_store=None,
+    permission_store=None,
 ) -> FastAPI:
     app = FastAPI()
 
@@ -70,6 +80,7 @@ def _app(
             artifact_store=artifact_store,
             conversation_store=conversation_store,
             auth_provider=auth_provider,
+            permission_store=permission_store,
         ),
         prefix="/v1",
     )
@@ -115,8 +126,110 @@ async def _mine(client: httpx.AsyncClient, headers: dict[str, str], **params: st
     return resp.json()
 
 
+async def test_squad_ownership_and_concurrent_edit(client: httpx.AsyncClient, agent_store) -> None:
+    leader = (await _install(client, ALICE, "coordinator")).json()["id"]
+    member = (await _install(client, ALICE, "reviewer")).json()["id"]
+    foreign = (await _install(client, BOB, "foreign-agent")).json()["id"]
+    body = {
+        "name": "review-squad",
+        "display_name": "Review Squad",
+        "leader_id": leader,
+        "member_ids": [foreign],
+    }
+    denied = await client.post("/v1/agents/squads", headers=ALICE, json=body)
+    assert denied.status_code == 404
+    body["member_ids"] = [member]
+    server_id = generate_agent_id()
+    agent_store.create(server_id, name="shared-template", bundle_location="test:///private")
+    body["leader_id"] = server_id
+    assert (await client.post("/v1/agents/squads", headers=ALICE, json=body)).status_code == 404
+    body["leader_id"] = leader
+    created = await client.post("/v1/agents/squads", headers=ALICE, json=body)
+    assert created.status_code == 200, created.text
+    agent_id = created.json()["id"]
+    config = await client.get(f"/v1/agents/{agent_id}/config", headers=ALICE)
+    assert config.json()["squad"]["member_ids"] == [member]
+    assert (await client.get(f"/v1/agents/{agent_id}/config", headers=BOB)).status_code == 404
+    body["agent_id"] = agent_id
+    assert (await client.post("/v1/agents/squads", headers=ALICE, json=body)).status_code == 412
+    updated = await client.post(
+        "/v1/agents/squads", headers={**ALICE, "If-Match": config.headers["etag"]}, json=body
+    )
+    assert updated.status_code == 200, updated.text
+
+
 async def _my_names(client: httpx.AsyncClient, headers: dict[str, str]) -> list[str]:
     return [row["name"] for row in (await _mine(client, headers))["data"]]
+
+
+async def test_division_agents_are_usable_but_read_only_and_revocable(
+    agent_store, artifact_store, conversation_store, tmp_path
+) -> None:
+    permissions = SqlAlchemyPermissionStore(agent_store.storage_location)
+    permissions.ensure_user("alice@example.com")
+    permissions.set_admin("alice@example.com", True)
+    provider = UnifiedAuthProvider(source="header", local_single_user=False)
+    app = _app(agent_store, artifact_store, tmp_path, provider, conversation_store, permissions)
+    organizations = get_organization_store()
+    organizations.create_organization(
+        "Engineering", created_by="alice@example.com", org_id="engineering"
+    )
+    organizations.create_organization("Finance", created_by="alice@example.com", org_id="finance")
+    organizations.add_org_member("engineering", "bob@example.com")
+    organizations.add_org_member("finance", "other@example.test")
+    other = {"X-Forwarded-Email": "other@example.test"}
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        source = (await _install(client, ALICE, "division-agent")).json()["id"]
+        path = f"/v1/agents/{source}"
+        assert (
+            await client.put(
+                path + "/divisions", headers=BOB, json={"division_ids": ["engineering"]}
+            )
+        ).status_code == 403
+        assert (
+            await client.put(
+                path + "/divisions", headers=ALICE, json={"division_ids": ["missing"]}
+            )
+        ).status_code == 404
+        assigned = await client.put(
+            path + "/divisions", headers=ALICE, json={"division_ids": ["engineering"]}
+        )
+        assert assigned.status_code == 200, assigned.text
+        assert [
+            agent["id"]
+            for agent in (await client.get("/v1/agents", headers=BOB)).json()["shared_agents"]
+        ] == [source]
+        assert (await client.get("/v1/agents", headers=other)).json()["shared_agents"] == []
+        shared = await client.get(path, headers=BOB)
+        assert shared.json()["user_owned"] is False
+        assert shared.json()["division_shared"] is True
+        assert (await client.get(path, headers=other)).status_code == 404
+        assert (await client.get(path + "/config", headers=BOB)).status_code == 404
+        assert (
+            await client.patch(path, headers=BOB, json={"model": "another-model"})
+        ).status_code == 404
+        assert (await client.delete(path, headers=BOB)).status_code == 404
+        conversation_store.create_conversation(agent_id=source, title="Division work")
+        visible = await validate_session_agent(
+            user_id="bob@example.com",
+            agent_id=source,
+            agent_store=agent_store,
+            permission_store=permissions,
+            conversation_store=conversation_store,
+        )
+        assert visible.id == source
+        await client.put(path + "/divisions", headers=ALICE, json={"division_ids": []})
+        assert (await client.get(path, headers=BOB)).status_code == 404
+        with pytest.raises(OmnigentError):
+            await validate_session_agent(
+                user_id="bob@example.com",
+                agent_id=source,
+                agent_store=agent_store,
+                permission_store=permissions,
+                conversation_store=conversation_store,
+            )
 
 
 async def test_install_creates_a_user_agent_only_its_owner_lists(client, agent_store) -> None:

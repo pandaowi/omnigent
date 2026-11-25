@@ -198,7 +198,9 @@ export function CreateAgentDialog({
         className="flex max-h-[85vh] flex-col gap-4 sm:max-w-lg"
       >
         <DialogHeader>
-          <DialogTitle>{isEditMode ? `Edit Agent: ${fields.name}` : "Create custom agent"}</DialogTitle>
+          <DialogTitle>
+            {isEditMode ? `Edit Agent: ${fields.name}` : "Create custom agent"}
+          </DialogTitle>
         </DialogHeader>
 
         {/* px-1/-mx-1 give the fields' 3px focus ring room to paint:
@@ -240,7 +242,11 @@ export function CreateAgentDialog({
               </Button>
             </>
           )}
-          <Button variant="ghost" disabled={importing || pending} onClick={() => handleOpenChange(false)}>
+          <Button
+            variant="ghost"
+            disabled={importing || pending}
+            onClick={() => handleOpenChange(false)}
+          >
             Cancel
           </Button>
           <Button
@@ -364,15 +370,7 @@ function useAgentFormFields(initialValues?: AgentFormInitialValues, isEditMode =
       if (initialValues.model !== undefined) setModel(initialValues.model);
       if (initialValues.hostId !== undefined) setHostId(initialValues.hostId);
     }
-  }, [
-    initialValues?.name,
-    initialValues?.description,
-    initialValues?.instructions,
-    initialValues?.harness,
-    initialValues?.model,
-    initialValues?.hostId,
-  ]);
-
+  }, [initialValues]);
   // Auto-select first online host when hosts become available if not explicitly chosen
   useEffect(() => {
     if (!hostId && hosts.length > 0) {
@@ -439,7 +437,7 @@ function useAgentFormFields(initialValues?: AgentFormInitialValues, isEditMode =
         }
       }
     }
-  }, [hostModels, harness]);
+  }, [hostModels, harness, model, initialValues?.model]);
 
   function reset() {
     setName("");
@@ -587,13 +585,13 @@ function AgentFormFields({
         />
       </div>
 
-      {/* Runtime / Runner Host (Multica style) */}
+      {/* Runner Host (Multica style) */}
       <div className="flex flex-col gap-1.5">
         <label
           htmlFor="create-agent-host"
           className="text-sm font-medium text-muted-foreground flex items-center justify-between"
         >
-          <span>Runtime / Runner Host</span>
+          <span>Runner Host</span>
           <span className="text-xs text-muted-foreground font-normal">
             {hostId ? "Executes on runner" : "Any / Cloud"}
           </span>

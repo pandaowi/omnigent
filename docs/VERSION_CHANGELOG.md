@@ -164,7 +164,40 @@ Di atas fondasi upstream, kita membangun **5 pilar inovasi kustom** yang disesua
 
 ---
 
-## 🛠️ 4. Hasil Verifikasi Integrasi Upgrade (`v0.22.0-iplabs.1`)
+## 🛠️ 4. Pembaruan UI & Arsitektur Agent/Squad (`v0.23.0-iplabs.1` — 24 Nov 2026)
+
+### A. Major Upgrades
+1. **Redesign Halaman Agents & Teams Mengikuti `charcoal-ui` + Tema Omnigent**
+   - **List View ([SettingsCustomAgentsSection.tsx](omnigent-repo/web/src/pages/settings/SettingsCustomAgentsSection.tsx)):** Tabel padat dengan status online, ikon harness asli (`ComposerAgentIcon`), avatar agent/squad (`AgentAvatar`), serta nama agent `whitespace-nowrap shrink-0` agar tidak terpotong.
+   - **3-Step Create Agent Wizard ([CreateAgentWizard.tsx](omnigent-repo/web/src/pages/settings/CreateAgentWizard.tsx)):** Halaman penuh dengan sticky header/footer:
+     1. *Choose runner*: Pencarian & daftar runner host yang dapat di-expand untuk memilih harness + indikator kesiapan.
+     2. *Configure*: Avatar picker, nama bebas spasi, deskripsi, instruksi, MCP servers, dan live model picker.
+     3. *Done*: Halaman konfirmasi agent siap pakai.
+   - **Multica-Style Create/Edit Squad ([CreateTeamPage.tsx](omnigent-repo/web/src/pages/settings/CreateTeamPage.tsx)):** Halaman penuh `.ui-header` + `.ui-card` + `.ui-field` + `.ui-savebar` untuk menugaskan **Leader Agent** dan **Additional Members** dari daftar single agent terdaftar (mengecualikan tim lain dan wrapper harness bawaan).
+   - **Native Sub-Agents Bundle ([agentBundle.ts](omnigent-repo/web/src/lib/agentBundle.ts)):** Pembuatan/edit Squad otomatis men-generate `tools.agents` dan folder `agents/<role>/config.yaml` + `AGENTS.md` nyata di dalam arsip `.tar.gz`.
+2. **Dukungan `display_name`, `avatar`, `model`, dan `host_id` pada API Agent**
+   - [schemas.py](omnigent-repo/omnigent/server/schemas.py), [builtin_agents.py](omnigent-repo/omnigent/server/routes/builtin_agents.py), dan [agent_config.py](omnigent-repo/omnigent/server/agent_config.py) mengekspose `display_name`, `avatar` (dari `config.yaml` `params`), `model`, serta `host_id` ke `/v1/agents` dan `/v1/agents/{id}/config` tanpa migrasi DB.
+   - Seluruh tampilan (List, Detail, Picker, dan Chat Header [AgentInfo.tsx](omnigent-repo/web/src/components/AgentInfo.tsx)) menampilkan `display_name || name`, sedangkan `Identifier` di-generate otomatis dan disembunyikan dari form pembuatan.
+
+### B. Minor Upgrades & UX Improvements
+1. **Detail Agent & Editable Properties Rail ([AgentDetailView.tsx](omnigent-repo/web/src/pages/settings/AgentDetailView.tsx)):**
+   - Layout 2 kolom (Overview kiri + Properties rail kanan) dengan edit inline untuk **Display name**, **Avatar**, **Runner** (picker 2 tingkat Host → Harness), dan **Model** (searchable picker).
+2. **Avatar Karakter Hewan & Ikon ([AgentAvatar.tsx](omnigent-repo/web/src/components/AgentAvatar.tsx)):**
+   - Tersedia 20 karakter hewan (`monkey`, `fox`, `lion`, `panda`, dll.) + 13 ikon garis SVG untuk Agent maupun Squad.
+3. **Konsistensi Terminologi `Runner`:**
+   - Seluruh label UI menggunakan istilah **Runner** (menggantikan *Runtime*).
+
+### C. Bug Fixes & QA Verification
+1. **Modal Settings (`AgentSettingsDialog`)**:
+   - Memperbaiki ukuran modal yang sebelumnya menyusut di tab *MCP Servers* (`h-[min(640px,calc(100vh-4rem))]`), menghapus duplikasi baris Avatar di *Execution*, menghapus pemotongan footer (`DialogFooter` `-mx-6 -mb-6` diganti `<footer>` bersih), dan mengganti chip model `.slice(0, 5)` dengan searchable picker untuk seluruh model (Antigravity, Codex, Claude, dll.).
+2. **QA Check**:
+   - `oxlint`: **0 errors**
+   - `pnpm tsc --noEmit`: **0 errors**
+   - `pnpm build`: **Passed**
+
+---
+
+## 🛠️ 5. Hasil Verifikasi Integrasi Upgrade (`v0.22.0-iplabs.1`)
 
 Proses merge upstream `v0.22.0` ke dalam branch kustom `upgrade/v0.22.0-with-custom-features` telah melewati serangkaian pengujian:
 
@@ -183,7 +216,7 @@ Proses merge upstream `v0.22.0` ke dalam branch kustom `upgrade/v0.22.0-with-cus
 
 ---
 
-## 📋 5. Panduan Singkat Deployment
+## 📋 6. Panduan Singkat Deployment
 
 Ketika akan merilis versi baru ini ke server, ikuti langkah berikut:
 
@@ -192,10 +225,10 @@ Ketika akan merilis versi baru ini ke server, ikuti langkah berikut:
 ssh owi@192.168.7.70
 cd ~/omnigent || cd ~/omnigent-repo
 git fetch origin
-git checkout upgrade/v0.22.0-with-custom-features
-git pull origin upgrade/v0.22.0-with-custom-features
+git checkout upgrade/v0.23.0-with-custom-features
+git pull origin upgrade/v0.23.0-with-custom-features
 cd deploy/docker
-docker compose -p omnigent-labs up -d --build
+docker compose -p omnigent up -d --build
 ```
 
 ### Server Production (`192.168.7.101`):
@@ -204,8 +237,292 @@ docker compose -p omnigent-labs up -d --build
 ssh imani@192.168.7.101
 cd ~/omnigent || cd ~/omnigent-repo
 git fetch origin
-git checkout upgrade/v0.22.0-with-custom-features
-git pull origin upgrade/v0.22.0-with-custom-features
+git checkout upgrade/v0.23.0-with-custom-features
+git pull origin upgrade/v0.23.0-with-custom-features
 cd deploy/docker
 docker compose -p omnigent-labs up -d --build
 ```
+
+
+## 7. Agent and squad configuration safety (24 November 2026)
+
+Version: `v0.23.0-iplabs.1` (fixes on the current integration branch).
+
+| Area | Previous behavior | Updated behavior |
+| --- | --- | --- |
+| Agent edits | Rebuilt a minimal bundle | Partial edits retain skills, assets, child agents, executor settings, and MCP credentials |
+| Squad assignment | Recovered members from display text | Persists registered agent IDs; unresolved legacy roles block saving until explicitly mapped |
+| Squad bundles | Recreated member instructions and basic settings | Copies complete source bundles server-side, retaining resources and executable scripts |
+| Model catalog | Read an absent label property | Uses the native display name with an ID fallback |
+
+### Major
+
+- Added server-side squad composition with source ownership checks and revision checks for updates.
+- Kept private MCP values server-side while preserving complete member configurations. Only caller-owned agents can be copied; read-only server templates and other users' agents are rejected.
+
+### Minor
+
+- Shared identifier generation supports non-Latin display names.
+- Squad selectors load subsequent catalog pages and retain stable source IDs.
+
+### Fixes
+
+- Profile, model, and Runner edits use configuration PATCH instead of reinstalling bundles.
+- Failed saves retain drafts; cancellation asks before discarding changes.
+- Corrected model search, Runner terminology, Settings catalog entries, and frontend type errors.
+- Updated component scenarios to exercise the modal editor and added bundle preservation and ownership coverage.
+
+### QA
+
+- Focused backend suites: **123 passed**, including RBAC and squad ownership/revision checks.
+- Focused frontend suites: **108 passed**.
+- `tsc -b`: **passed**, no errors.
+- Production web build: **passed**, 3.08 seconds.
+- Focused Ruff and Oxlint checks: **passed**.
+- Browser verification on development: **passed** for model search, non-Latin names, legacy-role validation, squad creation/update, and assignment preservation after a profile PATCH.
+- One QA squad remains available for manual verification; no agent session was executed.
+- Development was updated through file sync; production was unchanged.
+
+
+## 8. Division access for administrator-managed agents (24 November 2026)
+
+Version: `v0.23.0-iplabs.1` (additive platform enhancement).
+
+| Area | Previous behavior | Updated behavior |
+| --- | --- | --- |
+| Agent and squad availability | Private owner installations | Administrator publishes selected installations to one or more divisions |
+| Member access | Owner or session permissions | Current division membership grants discovery and use; source configuration stays owner-managed |
+| Revocation | No division publication policy | Clearing assignments blocks new use even when the source has existing sessions |
+
+### Major
+
+- Added workspace-scoped division publication policies and administrator-only assignment endpoints.
+- Integrated division grants with agent catalogs and session creation while retaining Runner, model, and workspace authorization.
+
+### Minor
+
+- Added **Assign divisions** to administrator-owned agent and squad Properties, with explicit load/save errors and revocation controls.
+- Division members can view and select published configurations; edit, deletion, and private configuration endpoints remain restricted to the owner.
+
+### Fixes
+
+- Agent detail ownership now checks the creating user instead of treating every user-installed agent as caller-owned.
+- Revocation and membership removal are evaluated against current membership rather than previous session access. Existing running sessions are not terminated.
+
+### QA
+
+- Focused backend route and enterprise RBAC suites: **76 passed**.
+- Focused frontend catalog, squad, settings, and assignment scenarios: **97 passed**.
+- `tsc -b`: **passed**; web build: **passed**, 3.96 seconds.
+- Focused implementation Ruff and UI Oxlint checks: **passed**. The existing RBAC test file retains two unrelated unused-variable lint findings.
+- Browser verification: administrator saved a selected division and reopened the dialog to confirm persistence.
+- Development updated through file sync; production unchanged.
+
+
+## 9. Member directory redesign (24 November 2026)
+
+Version: `v0.23.0-iplabs.1`.
+
+| Area | Previous presentation | Updated presentation |
+| --- | --- | --- |
+| Member directory | Decorative panels and dense action buttons | Theme-based header, compact summaries, searchable member table, and labeled actions |
+| Access settings | Single wide form | Form with member Properties rail and save bar |
+| Dialogs | Footer layout could clip controls | Bounded flex layout with scrolling content and separate footer |
+| Execution settings | Nested profile, harness, and model controls | Separate Runner, access policy, and startup defaults sections |
+
+### Major
+
+- No backend or permission model changes.
+
+### Minor
+
+- Simplified the Members directory and member access settings using shared theme tokens.
+- Kept divisions visible for administrators and added explicit filter and action labels.
+- Reorganized execution settings with accessible policy radios, native harness icons, searchable model rows, and a separate startup harness/model selector.
+- Replaced native dropdowns with Omnigent Select menus throughout member management, combined Role and Division with aligned, stacked labels, added Runner status indicators, and aligned action slots across rows.
+
+### Fixes
+
+- Distinguishes an empty allowed-model list from unrestricted model access.
+- Removed unsupported active-user indicators; activity is represented by recorded sign-in time.
+- Added accessible labels to invite URL and password result fields.
+
+### QA
+
+- Existing Members component scenarios: **15 passed**, including startup-model selection without changing unrestricted access and themed role filtering.
+- Frontend `tsc -b`: **passed**, zero errors.
+- Web build: **passed**, 3.35 seconds.
+- Development updated through static UI sync; production unchanged.
+- Two existing execution-setting lint findings remain outside the visual change.
+
+
+## 10. Runner directory and access management (24 November 2026)
+
+Version: `v0.23.0-iplabs.1`.
+
+| Area | Previous presentation | Updated presentation |
+| --- | --- | --- |
+| Directory | Narrow machine list | Theme-based table with search, status filtering, owner, reported harnesses, and aligned access actions |
+| Access dialog | Native division dropdown and cramped footer | Omnigent Select, separate division/member sections, scrolling content, and fixed footer |
+| Assignment loading | Null responses appeared to keep loading | Retryable error state; late responses from a different Runner are ignored |
+
+### Major
+
+- No backend or authorization model changes.
+
+### Minor
+
+- Added searchable Runner directory and connection-state filter using existing UI primitives.
+- Clarified direct versus division access and displayed only harnesses reported ready by the Runner.
+
+### Fixes
+
+- Empty model allowlists display as no models allowed, distinct from unrestricted policies.
+- Assignment mutation failures and loading failures provide explicit feedback.
+- Reused the identity-aware administrator hook and routing abstraction.
+
+### QA
+
+- Focused Runner component scenarios: **5 passed**.
+- Frontend `tsc -b`: **passed**, zero errors; corrected unsupported test selector options.
+- Focused Oxlint: **passed**.
+- Web build: **passed**, 3.46 seconds.
+- Development updated through UI file sync; production unchanged.
+
+
+## 11. Division management presentation and navigation (25 November 2026)
+
+Version: `v0.23.0-iplabs.1`.
+
+| Area | Previous behavior | Updated behavior |
+| --- | --- | --- |
+| Navigation | Administrator-supervisor accounts saw two division entries | Administration takes precedence for admins; supervisors retain My Division |
+| Directory | Stacked division cards | Searchable table, supervisor and Runner summaries, aligned actions |
+| Division dialogs | Native selects and inconsistent footers | Theme-aware Omnigent Select, scrolling bodies, separate footers |
+
+### Major
+
+- No backend or permission-model changes.
+
+### Minor
+
+- Matched the Members and Runners layouts using existing theme tokens.
+- Preserved membership management, supervisor designation, and Runner/model allocation in focused dialogs.
+
+### Fixes
+
+- Prevents saving an empty selected-model policy that the existing API would interpret as unrestricted access.
+- Clears previous member drafts on opening a different division and updates open Runner allocations after removal.
+- An unavailable account list no longer discards successfully loaded division and Runner data.
+
+### QA
+
+- Division component scenarios: **5 passed**; focused navigation scenarios: **2 passed**.
+- Frontend `tsc -b`: **passed**, zero errors.
+- Focused Oxlint and frontend build: **passed**.
+- Development updated through UI file sync; production unchanged.
+
+
+## 12. Registered-agent mentions in running chats (25 November 2026)
+
+Version: `v0.23.0-iplabs.1` (additive application feature).
+
+| Area | Previous behavior | Updated behavior |
+| --- | --- | --- |
+| Composer @ popup | Files and existing sessions | Adds accessible registered individual agents; teams are excluded |
+| Assistance | Required an existing child or manual delegation | Send creates a user-authorized child and posts the explicit task |
+| Results | Tool-spawned workers used the parent inbox | User-added child turns also register for status fan-out and inbox delivery |
+
+### Major
+
+- Reused existing child-session creation, event delivery, authorization, workspace inheritance, and sub-agent completion mechanisms. No new queue or database table.
+- Server-side invitation validation rejects team targets and requires a registered agent beneath a parent chat.
+
+### Minor
+
+- Agent choices appear in the themed mention popup and support the existing keyboard selection and draft-token behavior.
+- A selected agent runs only when the user sends the request; the primary agent stays bound to the chat.
+- Agent catalogs include paginated owned, server, and division-shared entries and exclude the currently bound agent. Individual agents must be accessible independently of any shared team.
+
+### Fixes
+
+- Failed dispatch preserves the composer draft; uncertain message delivery reuses the child and stable event ID. Uncertain creation is not automatically repeated.
+- Policy-denied messages are surfaced as failures rather than reported as dispatched.
+- Successful sends release the dispatch cache so a later identical request can start fresh work.
+- Explicitly invited child sessions publish discovery events and join existing completion tracking.
+
+### QA
+
+- Focused backend, child recovery, session creation, and enterprise RBAC suites: **93 passed**.
+- Frontend mention, composer, and dispatch scenarios: **93 passed** across focused runs.
+- Frontend `tsc -b`: **passed**, zero errors.
+- Focused backend Ruff and UI Oxlint: no errors; sequential pagination/dispatch retains await-in-loop warnings.
+- Frontend build: **passed**, 3.18 seconds.
+- Development server and its connected development Runner were updated with backups; production unchanged.
+- Verification used isolated API/component tests and Runner import/connection checks; no live model task was executed.
+
+
+## 13. Members grouped by division and role (25 November 2026)
+
+Version: `v0.23.0-iplabs.1` (additive directory enhancement).
+
+| Area | Previous behavior | Updated behavior |
+| --- | --- | --- |
+| Administrator directory | Flat member table | Global Admins, alphabetical divisions with Supervisors / Members, then unassigned accounts |
+| Supervisor directory | Scoped accounts with all membership metadata | Managed division branches and membership metadata only |
+| Multi-division roles | One account-wide role label | Role reflects each division; totals count unique accounts |
+
+### Major
+
+- Division sections can be expanded or collapsed while preserving existing member access actions and themed table alignment.
+
+### Minor
+
+- Search and division / role filters operate on the grouped hierarchy. Supervisor division filters and summary counts follow managed scope.
+
+### Fixes
+
+- Memberships outside a supervisor's managed divisions are omitted from the accounts API response, including shared members' unrelated roles.
+
+### QA
+
+- Member grouping and component scenarios: **21 passed**.
+- Focused account-list HTTP scenarios: **3 passed**; enterprise RBAC and workspace scenarios: **5 passed**.
+- Frontend `tsc -b`: **passed**, zero errors; production build: **passed**, 4.04 seconds.
+- Focused UI lint reports two existing findings in execution settings (`no-useless-assignment`, `no-dynamic-delete`); neither is introduced by grouping.
+- Development delivery uses backed-up backend and UI file sync; production remains unchanged. Verification used component and API tests without launching a browser.
+
+
+## 14. Release hardening and themed directory icons (25 November 2026)
+
+Version: `v0.23.0-iplabs.1` (maintenance release on the existing integration branch).
+
+| Area | Before | After |
+| --- | --- | --- |
+| Directory icons | Mostly neutral icons | Theme-driven gold, link blue and member green across Members, Divisions, Runners and Agents & Teams |
+| Agent mention on HTTP | Native UUID call can throw | Existing portable UUID helper generates stable dispatch IDs |
+| Release gates | Legacy lint and typing findings | Ownership, annotations, request transport and formatting aligned with repository checks |
+
+### Major
+
+- Preserves division access, custom agents, squad composition and chat delegation on the integrated upstream base.
+
+### Minor
+
+- Existing offline native model catalogs are owned centrally with provenance; live CLI discovery remains preferred.
+- Registered-agent pagination and dispatch remain sequential where cursor and idempotency dependencies require it.
+
+### Fixes
+
+- Agent mentions work when the browser does not expose native `crypto.randomUUID`; retries retain stable IDs and avoid duplicate child creation.
+- Admin self password reset reissues the current session using the authenticated caller ID.
+- Corrected owner-field references in scheduled workspace resolution, applied existing workspace enforcement to non-admin session mutations, and reused the existing OpenCode CLI model probe.
+- Runner administration requests use the authenticated application transport.
+
+### QA
+
+- Focused backend release scenarios: **216 passed**; fallback and password-reset regressions: **6 passed**.
+- Focused frontend release scenarios, including HTTP mention, UUID helper and navigation: **197 passed**.
+- Scheduled workspace regressions: **10 passed**.
+- Backend typing: zero errors. Frontend typing and lint run through required commit/push hooks.
+- Production database, application data and prior image were backed up before deployment. Production delivery uses the fork integration branch through Git.

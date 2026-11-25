@@ -173,7 +173,7 @@ export function settingsNavGroups(
     });
   }
   // Admin: server-wide management, admin-only (single-user servers permit these settings).
-  // Supervisor: division-scoped management (their division & members).
+  // Supervisor: division-scoped management.
   const adminItems: SettingsNavItem[] = [];
   if ((isAdmin || isSingleUser) && adminGeneralEnabled) {
     adminItems.push({ id: "admin", label: "General", icon: SettingsIcon });
@@ -189,10 +189,9 @@ export function settingsNavGroups(
   }
   if (adminItems.length > 0) groups.push({ title: "Administration", items: adminItems });
 
-  if (isSupervisor && !isSingleUser) {
+  if (isSupervisor && !isAdmin && !isSingleUser) {
     const spvItems: SettingsNavItem[] = [
       { id: "divisions", label: "My Division", icon: Building2Icon },
-      { id: "members", label: "Members", icon: UsersIcon },
     ];
     groups.push({ title: "Division Management", items: spvItems });
   }
@@ -232,7 +231,10 @@ export function useSettingsRoute(): {
   const singleUser = isSingleUserMode(info);
   const isValidSection =
     (SECTION_IDS as readonly string[]).includes(next) &&
-    !(singleUser && (next === "members" || next === "sharing" || next === "divisions" || next === "runners")) &&
+    !(
+      singleUser &&
+      (next === "members" || next === "sharing" || next === "divisions" || next === "runners")
+    ) &&
     !(next === "admin" && !adminGeneralSettingsAvailable(info)) &&
     !(next === "custom-agents" && !customAgentsSettingsEnabled(info));
   const section = isValidSection ? (next as SettingsSectionId) : defaultSection;

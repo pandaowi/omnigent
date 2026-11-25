@@ -36,7 +36,6 @@ import {
   AlertCircle,
   Sparkles,
   Cpu,
-  Terminal,
   ChevronDown,
   ChevronUp,
 } from "lucide-react";
@@ -248,7 +247,9 @@ export function LoginPage() {
           </div>
 
           <div className="mb-5 space-y-1 text-left">
-            <h1 className="text-xl font-bold tracking-tight text-foreground sm:text-2xl">Sign in</h1>
+            <h1 className="text-xl font-bold tracking-tight text-foreground sm:text-2xl">
+              Sign in
+            </h1>
             <p className="text-xs text-muted-foreground sm:text-sm">
               Welcome to {appName}. Enter your account credentials to continue.
             </p>
@@ -365,10 +366,15 @@ export function LoginPage() {
             {showHelp && (
               <div className="mt-2 space-y-2 rounded-lg border border-border/60 bg-muted/40 p-3 text-xs text-muted-foreground animate-in fade-in-50 duration-200">
                 <p>
-                  <strong className="text-foreground">IPLabs Agent Platform</strong> is an enterprise AI orchestration environment powering autonomous coding agents, secure execution sandboxes, and multi-runner workspaces.
+                  <strong className="text-foreground">IPLabs Agent Platform</strong> is an
+                  enterprise AI orchestration environment powering autonomous coding agents, secure
+                  execution sandboxes, and multi-runner workspaces.
                 </p>
                 <p>
-                  Access to this platform is restricted to authorized organization members. If you need an account, role elevation, or assistance signing in, please contact your workspace administrator or the <span className="font-medium text-foreground">IPLabs team</span>.
+                  Access to this platform is restricted to authorized organization members. If you
+                  need an account, role elevation, or assistance signing in, please contact your
+                  workspace administrator or the{" "}
+                  <span className="font-medium text-foreground">IPLabs team</span>.
                 </p>
               </div>
             )}

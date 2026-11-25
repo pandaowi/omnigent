@@ -66,6 +66,12 @@ from omnigent.host.frames import (
     optional_str_bool_map,
     workspace_missing_message,
 )
+from omnigent.models.model_fallbacks import (
+    NATIVE_CLAUDE_MODELS,
+    NATIVE_CODEX_MODELS,
+    NATIVE_OPENCODE_MODELS,
+    native_fallback_rows,
+)
 from omnigent.onboarding.harness_install import (
     ui_credential_configurable_harnesses,
     ui_install_key,
@@ -226,8 +232,11 @@ def _require_harness_setup_support(host_conn: HostConnection, action: str) -> No
 
 def _check_host_owner(host: Host, user_id: str | None, is_admin: bool = False) -> None:
     from omnigent.server.organization_store import get_organization_store
+
     org_store = get_organization_store()
-    if not org_store.is_user_authorized_for_host(user_id=user_id, host_id=host.host_id, host_owner=host.user_id, is_admin=is_admin):
+    if not org_store.is_user_authorized_for_host(
+        user_id=user_id, host_id=host.host_id, host_owner=host.user_id, is_admin=is_admin
+    ):
         raise HTTPException(status_code=403, detail="not your host or not assigned to this host")
 
 
@@ -933,6 +942,7 @@ async def _resolve_and_enforce_user_workspace(
     and user directory: ~/workspaces/{division}/{username}
     """
     import re
+
     from omnigent.server.organization_store import get_organization_store
     from omnigent.server.routes._workspace_validation import _ask_host_stat
 
@@ -948,6 +958,7 @@ async def _resolve_and_enforce_user_workspace(
         )
         canonical_home = (stat.get("canonical_path") or "/home/coder").rstrip("/")
     except Exception:
+        _logger.debug("Runner home lookup failed; using the default home", exc_info=True)
         canonical_home = "/home/coder"
 
     # Resolve all division roots the user belongs to (completely dynamic, no hard code)
@@ -971,7 +982,12 @@ async def _resolve_and_enforce_user_workspace(
             path=canonical_user_root,
         )
     except Exception as exc:
-        _logger.debug("Auto-creation of user workspace root %s note: %s", canonical_user_root, exc)
+        _logger.debug(
+            "Auto-creation of user workspace root %s note: %s",
+            canonical_user_root,
+            exc,
+            exc_info=True,
+        )
 
     if not path or path == "~":
         return canonical_user_root
@@ -996,12 +1012,7 @@ async def _resolve_and_enforce_user_workspace(
         b_user = os.path.normpath(f"{div_root}/{user_slug}")
         b_user_prefix = b_user if b_user.endswith("/") else b_user + "/"
         if is_supervisor:
-            if (
-                norm_path == div_root
-                or norm_path.startswith(b_div)
-                or norm_path == b_user
-                or norm_path.startswith(b_user_prefix)
-            ):
+            if norm_path in (div_root, b_user) or norm_path.startswith((b_div, b_user_prefix)):
                 allowed = True
                 break
         else:
@@ -1013,7 +1024,10 @@ async def _resolve_and_enforce_user_workspace(
         action = "create directory" if is_create else "access folder"
         raise HTTPException(
             status_code=403,
-            detail=f"Forbidden: {action} is restricted to your division workspace ({canonical_division_root})",
+            detail=(
+                f"Forbidden: {action} is restricted to your division workspace "
+                f"({canonical_division_root})"
+            ),
         )
 
     return norm_path
@@ -1305,7 +1319,9 @@ def create_hosts_router(
                 harness=proxy_harness,
             )
         except Exception as exc:
-            _logger.warning("Failed to proxy model options for harness %s: %s", canon, exc)
+            _logger.warning(
+                "Failed to proxy model options for harness %s: %s", canon, exc, exc_info=True
+            )
             result = {"status": "failed", "error": str(exc)}
 
         if result.get("status") != "ok":
@@ -1320,40 +1336,21 @@ def create_hosts_router(
                     "routable_models": [m["id"] for m in DEFAULT_ANTIGRAVITY_FALLBACK_MODELS],
                 }
             elif is_codex:
-                codex_fallbacks = [
-                    {"id": "gpt-5.6-sol", "displayName": "GPT 5.6 Sol (Default)", "isDefault": True},
-                    {"id": "gpt-5.6-terra", "displayName": "GPT 5.6 Terra"},
-                    {"id": "gpt-5.6-luna", "displayName": "GPT 5.6 Luna"},
-                    {"id": "gpt-5-mini", "displayName": "GPT 5 Mini"},
-                    {"id": "gpt-4o", "displayName": "GPT-4o"},
-                    {"id": "gpt-4o-mini", "displayName": "GPT-4o Mini"},
-                    {"id": "o1", "displayName": "o1"},
-                    {"id": "o3-mini", "displayName": "o3-mini"},
-                    {"id": "chatgpt-4o-latest", "displayName": "ChatGPT-4o Latest"},
-                ]
+                codex_fallbacks = native_fallback_rows(NATIVE_CODEX_MODELS)
                 result = {
                     "status": "ok",
                     "models": codex_fallbacks,
                     "routable_models": [m["id"] for m in codex_fallbacks],
                 }
             elif is_claude:
-                claude_fallbacks = [
-                    {"id": "claude-3-7-sonnet-latest", "displayName": "Claude 3.7 Sonnet (Default)", "isDefault": True},
-                    {"id": "claude-3-5-sonnet-latest", "displayName": "Claude 3.5 Sonnet"},
-                    {"id": "claude-3-5-haiku-latest", "displayName": "Claude 3.5 Haiku"},
-                ]
+                claude_fallbacks = native_fallback_rows(NATIVE_CLAUDE_MODELS)
                 result = {
                     "status": "ok",
                     "models": claude_fallbacks,
                     "routable_models": [m["id"] for m in claude_fallbacks],
                 }
             elif is_opencode:
-                opencode_fallbacks = [
-                    {"id": "gpt-5.6-sol", "displayName": "GPT 5.6 Sol (Default)", "isDefault": True},
-                    {"id": "gpt-4o", "displayName": "GPT-4o"},
-                    {"id": "claude-3-7-sonnet", "displayName": "Claude 3.7 Sonnet"},
-                    {"id": "deepseek-chat", "displayName": "DeepSeek-V3"},
-                ]
+                opencode_fallbacks = native_fallback_rows(NATIVE_OPENCODE_MODELS)
                 result = {
                     "status": "ok",
                     "models": opencode_fallbacks,
@@ -1369,8 +1366,9 @@ def create_hosts_router(
         error = result.get("error")
 
         # Filter models and harness if not admin and not owner
-        if not is_admin and user_id != host.user_id:
+        if user_id and not is_admin and user_id != host.user_id:
             from omnigent.server.organization_store import get_organization_store
+
             org_store = get_organization_store()
             user_exec = await asyncio.to_thread(org_store.get_user_execution_assignment, user_id)
             if user_exec:
@@ -1380,9 +1378,17 @@ def create_hosts_router(
                     allowed_harnesses = [assigned_harness]
 
                 if allowed_harnesses:
+
                     def _harness_family(h: str) -> str:
                         c = canonicalize_harness(h) or h
-                        if c in ("antigravity-native", "antigravity", "native-antigravity", "native-agy", "agy-native", "agy"):
+                        if c in (
+                            "antigravity-native",
+                            "antigravity",
+                            "native-antigravity",
+                            "native-agy",
+                            "agy-native",
+                            "agy",
+                        ):
                             return "antigravity"
                         if c in ("codex-native", "codex", "native-codex"):
                             return "codex"
@@ -1403,8 +1409,10 @@ def create_hosts_router(
                     allowed_set = set(allowed)
                     if isinstance(models, list):
                         models = [
-                            m for m in models
-                            if isinstance(m, dict) and (
+                            m
+                            for m in models
+                            if isinstance(m, dict)
+                            and (
                                 m.get("id") in allowed_set
                                 or m.get("model") in allowed_set
                                 or any(str(m.get("id", "")).startswith(a) for a in allowed_set)
@@ -1412,10 +1420,10 @@ def create_hosts_router(
                         ]
                     if isinstance(routable, list):
                         routable = [
-                            m for m in routable
-                            if isinstance(m, str) and (
-                                m in allowed_set or any(m.startswith(a) for a in allowed_set)
-                            )
+                            m
+                            for m in routable
+                            if isinstance(m, str)
+                            and (m in allowed_set or any(m.startswith(a) for a in allowed_set))
                         ]
         return HostModelOptionsResponse(
             models=(
@@ -1497,8 +1505,10 @@ def create_hosts_router(
         add_audit_attrs(session_id=body.session_id, host_id=host_id)
 
         # Enforce division and user folder isolation for non-admin users
-        is_admin_caller = permission_store.is_admin(user_id) if (permission_store and user_id) else False
-        if not is_admin_caller and user_id and target.conv.user_id == user_id:
+        is_admin_caller = (
+            permission_store.is_admin(user_id) if (permission_store and user_id) else False
+        )
+        if not is_admin_caller and user_id:
             body.workspace = await _resolve_and_enforce_user_workspace(
                 user_id=user_id,
                 path=body.workspace,
@@ -2948,8 +2958,11 @@ def create_hosts_router(
             raise HTTPException(status_code=404, detail="host not found")
         is_admin = permission_store.is_admin(user_id) if (permission_store and user_id) else False
         if not is_admin and user_id != host.user_id:
-            raise HTTPException(status_code=403, detail="only host owner or admin can view assignments")
+            raise HTTPException(
+                status_code=403, detail="only host owner or admin can view assignments"
+            )
         from omnigent.server.organization_store import get_organization_store
+
         org_store = get_organization_store()
         return await asyncio.to_thread(org_store.list_host_assignments, host_id)
 
@@ -2962,12 +2975,15 @@ def create_hosts_router(
             raise HTTPException(status_code=404, detail="host not found")
         is_admin = permission_store.is_admin(user_id) if (permission_store and user_id) else False
         if not is_admin and user_id != host.user_id:
-            raise HTTPException(status_code=403, detail="only host owner or admin can assign access")
+            raise HTTPException(
+                status_code=403, detail="only host owner or admin can assign access"
+            )
         body = await request.json()
         target_user = body.get("user_id") or body.get("username")
         target_org = body.get("organization_id")
         level = int(body.get("level", 1))
         from omnigent.server.organization_store import get_organization_store
+
         org_store = get_organization_store()
         if target_user:
             return await asyncio.to_thread(
@@ -2977,18 +2993,19 @@ def create_hosts_router(
                 assigned_by=user_id,
                 level=level,
             )
-        elif target_org:
+        if target_org:
             return await asyncio.to_thread(
                 org_store.assign_org_to_host,
                 host_id=host_id,
                 organization_id=target_org.strip(),
                 allowed_models=body.get("allowed_models"),
             )
-        else:
-            raise HTTPException(status_code=400, detail="must provide user_id or organization_id")
+        raise HTTPException(status_code=400, detail="must provide user_id or organization_id")
 
     @router.delete("/hosts/{host_id}/assignments/users/{target_user_id}")
-    async def unassign_user_host_access(request: Request, host_id: str, target_user_id: str) -> dict[str, bool]:
+    async def unassign_user_host_access(
+        request: Request, host_id: str, target_user_id: str
+    ) -> dict[str, bool]:
         """Unassign a user from a host runner (Owner or Admin)."""
         user_id = require_user(request, auth_provider)
         host = await asyncio.to_thread(host_store.get_host, host_id)
@@ -2996,16 +3013,23 @@ def create_hosts_router(
             raise HTTPException(status_code=404, detail="host not found")
         is_admin = permission_store.is_admin(user_id) if (permission_store and user_id) else False
         if not is_admin and user_id != host.user_id:
-            raise HTTPException(status_code=403, detail="only host owner or admin can unassign access")
+            raise HTTPException(
+                status_code=403, detail="only host owner or admin can unassign access"
+            )
         from omnigent.server.organization_store import get_organization_store
+
         org_store = get_organization_store()
-        removed = await asyncio.to_thread(org_store.unassign_user_from_host, host_id=host_id, user_id=target_user_id)
+        removed = await asyncio.to_thread(
+            org_store.unassign_user_from_host, host_id=host_id, user_id=target_user_id
+        )
         if not removed:
             raise HTTPException(status_code=404, detail="assignment not found")
         return {"ok": True}
 
     @router.delete("/hosts/{host_id}/assignments/organizations/{target_org_id}")
-    async def unassign_org_host_access(request: Request, host_id: str, target_org_id: str) -> dict[str, bool]:
+    async def unassign_org_host_access(
+        request: Request, host_id: str, target_org_id: str
+    ) -> dict[str, bool]:
         """Unassign an organization from a host runner (Owner or Admin)."""
         user_id = require_user(request, auth_provider)
         host = await asyncio.to_thread(host_store.get_host, host_id)
@@ -3013,10 +3037,15 @@ def create_hosts_router(
             raise HTTPException(status_code=404, detail="host not found")
         is_admin = permission_store.is_admin(user_id) if (permission_store and user_id) else False
         if not is_admin and user_id != host.user_id:
-            raise HTTPException(status_code=403, detail="only host owner or admin can unassign access")
+            raise HTTPException(
+                status_code=403, detail="only host owner or admin can unassign access"
+            )
         from omnigent.server.organization_store import get_organization_store
+
         org_store = get_organization_store()
-        removed = await asyncio.to_thread(org_store.unassign_org_from_host, host_id=host_id, organization_id=target_org_id)
+        removed = await asyncio.to_thread(
+            org_store.unassign_org_from_host, host_id=host_id, organization_id=target_org_id
+        )
         if not removed:
             raise HTTPException(status_code=404, detail="assignment not found")
         return {"ok": True}

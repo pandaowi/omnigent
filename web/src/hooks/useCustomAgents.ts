@@ -1,4 +1,10 @@
-import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  useInfiniteQuery,
+  useMutation,
+  useQueries,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import type { Agent } from "./useAgents";
 import { authenticatedFetch } from "@/lib/identity";
 import { apiErrorFromResponse } from "@/lib/sessionsApi";
@@ -8,10 +14,13 @@ import {
   patchAgentConfig,
   type AgentConfigPatch,
   installAgentBundle,
+  saveAgentSquad,
 } from "@/lib/agentsApi";
 
 export interface ManagedAgent extends Agent {
   harness: string | null;
+  model?: string | null;
+  host_id?: string | null;
   version: number;
   created_at: number;
   updated_at: number | null;
@@ -25,6 +34,7 @@ interface ManagedAgentDetail extends ManagedAgent {
 
 interface AgentPage {
   data: ManagedAgent[];
+  shared_agents?: ManagedAgent[];
   has_more: boolean;
   last_id: string | null;
 }
@@ -40,32 +50,56 @@ export function useCustomAgents(scope: "server" | "user", enabled: boolean) {
       if (pageParam) params.set("after", pageParam);
       const res = await authenticatedFetch(`/v1/agents?${params}`, { signal });
       if (!res.ok) throw await apiErrorFromResponse(res);
-      return res.json();
+      const page: AgentPage = await res.json();
+      return scope === "server"
+        ? { ...page, data: [...page.data, ...(page.shared_agents ?? [])] }
+        : page;
     },
     getNextPageParam: (page) => (page.has_more ? page.last_id : undefined),
     enabled,
   });
 }
 
-export function useCustomAgent(id: string | undefined, enabled: boolean) {
-  return useQuery({
+function customAgentQuery(id: string | undefined) {
+  return {
     queryKey: ["settings-agents", "detail", id],
-    queryFn: async ({ signal }): Promise<ManagedAgentDetail | null> => {
+    queryFn: async ({ signal }: { signal: AbortSignal }): Promise<ManagedAgentDetail | null> => {
       const res = await authenticatedFetch(`/v1/agents/${encodeURIComponent(id!)}`, { signal });
       if (res.status === 404) return null;
       if (!res.ok) throw await apiErrorFromResponse(res);
       return res.json();
     },
-    enabled: enabled && id !== undefined,
-    retry: false,
-  });
+    retry: false as const,
+  };
+}
+
+export function useCustomAgent(id: string | undefined, enabled: boolean) {
+  return useQuery({ ...customAgentQuery(id), enabled: enabled && id !== undefined });
+}
+
+/** Resolve squad source IDs without scanning the agent catalog. */
+export function useSquadAgents(ids: string[]) {
+  return useQueries({ queries: ids.map((id) => customAgentQuery(id)) });
 }
 
 export function useSaveCustomAgent() {
   const client = useQueryClient();
   return useMutation({
     mutationFn: async (input: AgentBundleInput) =>
-      installAgentBundle(await buildAgentBundle(input)),
+      input.squad
+        ? saveAgentSquad(
+            {
+              name: input.name,
+              display_name: input.displayName || input.name,
+              avatar: input.avatar,
+              description: input.description,
+              leader_id: input.squad.leaderId,
+              member_ids: input.squad.memberIds,
+              agent_id: input.squad.agentId,
+            },
+            input.squad.etag,
+          )
+        : installAgentBundle(await buildAgentBundle(input)),
     onSuccess: () => refreshAgents(client),
   });
 }
@@ -109,9 +143,10 @@ function refreshAgents(client: ReturnType<typeof useQueryClient>) {
   }
 }
 
-export function useCustomAgentConfig(id: string) {
+export function useCustomAgentConfig(id: string, enabled = true) {
   return useQuery({
     queryKey: ["settings-agents", "config", id],
+    enabled,
     queryFn: ({ signal }) => getAgentConfig(id, signal),
     gcTime: 0,
     retry: false,

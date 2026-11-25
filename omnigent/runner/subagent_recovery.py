@@ -26,6 +26,7 @@ from omnigent.runner.subagent_work import (
     _SubagentWorkEntry,
     get_subagent_work,
     list_subagent_work,
+    register_child_session,
     register_subagent_work,
 )
 from omnigent.util.json_types import JsonObject as _JsonObject
@@ -93,6 +94,13 @@ def build_subagent_recovery(
         if not parent_id or parent_id == conv_id:
             return None
         agent = snapshot.sub_agent_name or snapshot.agent_name or "sub-agent"
+        register_child_session(
+            conv_id,
+            parent_session_id=parent_id,
+            title=agent,
+            tool=agent,
+            session_name=snapshot.sub_agent_name or "",
+        )
         return register_subagent_work(
             parent_session_id=parent_id,
             child_session_id=conv_id,

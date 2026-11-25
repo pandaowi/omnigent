@@ -12677,6 +12677,23 @@ async def _create_session_from_existing_agent(
         conversation_store=conversation_store,
     )
 
+    from omnigent.server.agent_mentions import AGENT_MENTION_LABEL, validate_agent_mention
+
+    if body.labels.get(AGENT_MENTION_LABEL) == "true":
+        if agent_cache is None:
+            raise OmnigentError("Agent metadata unavailable", code=ErrorCode.INVALID_INPUT)
+        mention_spec = await asyncio.to_thread(
+            agent_cache.load_spec,
+            agent.id,
+            agent.bundle_location,
+            expand_env=agent.operator_authored,
+        )
+        validate_agent_mention(
+            mention_spec,
+            parent_session_id=body.parent_session_id,
+            sub_agent_name=body.sub_agent_name,
+        )
+
     # Top-level Smart Routing: "auto" on a native wrapper agent means the client
     # picked Smart Routing with no bundle agent, and its ``agent_id`` is only a
     # placeholder. Route now (the terminal launches with the row, so there is no

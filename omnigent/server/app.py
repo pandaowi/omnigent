@@ -830,7 +830,9 @@ def _wrong_replica_error_body(request: Request, exc: WrongReplicaError) -> dict[
 # Windows checkout (where Git leaves it as a stub text file); a no-op elsewhere.
 _DEBBY_BUNDLE_SOURCE = resolve_repo_symlink(Path(_examples_resources.__file__).parent / "debby")
 _POLLY_BUNDLE_SOURCE = resolve_repo_symlink(Path(_examples_resources.__file__).parent / "polly")
-_AGENT_TEAM_BUNDLE_SOURCE = resolve_repo_symlink(Path(_examples_resources.__file__).parent / "agent-team")
+_AGENT_TEAM_BUNDLE_SOURCE = resolve_repo_symlink(
+    Path(_examples_resources.__file__).parent / "agent-team"
+)
 # Kept out of the package directory so __init__.py and bytecode never enter the bundle hash.
 _PROACTIVE_BUNDLE_SOURCE = Path(_proactive_resources.__file__).parent / "bundle"
 
@@ -4244,7 +4246,7 @@ def create_app(
         )
 
     @app.get("/v1/me", response_model=None)  # Union return type (dict | JSONResponse)
-    async def me(request: Request) -> dict[str, str | bool | None] | JSONResponse:
+    async def me(request: Request) -> dict[str, Any] | JSONResponse:
         """Return the current user's identity.
 
         Reads the user from the auth provider (same logic that
@@ -4305,12 +4307,15 @@ def create_app(
         user_orgs = []
         try:
             from omnigent.server.organization_store import get_organization_store
+
             org_store = get_organization_store()
             is_spv = await asyncio.to_thread(org_store.is_user_supervisor, user_id)
             user_orgs = await asyncio.to_thread(org_store.get_user_organizations, user_id)
             primary_division = user_orgs[0]["name"] if user_orgs else None
         except Exception as exc:
-            _logger.debug("Could not resolve organization metadata for %s: %s", user_id, exc)
+            _logger.debug(
+                "Could not resolve organization metadata for %s: %s", user_id, exc, exc_info=True
+            )
 
         return {
             "user_id": user_id,
@@ -4412,6 +4417,7 @@ def create_app(
             artifact_store=artifact_store,
             conversation_store=conversation_store,
             auth_provider=auth_provider,
+            permission_store=permission_store,
         ),
         prefix="/v1",
         tags=["agents"],
@@ -5684,6 +5690,7 @@ def create_app(
             tags=["hosts"],
         )
         from omnigent.server.routes.organizations import create_organizations_router
+
         org_db_uri = None
         if permission_store and hasattr(permission_store, "storage_location"):
             org_db_uri = permission_store.storage_location

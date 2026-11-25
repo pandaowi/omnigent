@@ -23,8 +23,20 @@ export interface MCPServerInput {
   env?: Record<string, string>;
 }
 
-export interface AgentBundleInput {
+export interface SubAgentInput {
   name: string;
+  description?: string;
+  instructions?: string;
+  harness: string;
+  model?: string;
+  hostId?: string;
+}
+
+export interface AgentBundleInput {
+  squad?: { leaderId: string; memberIds: string[]; agentId?: string; etag?: string | null };
+  name: string;
+  displayName?: string;
+  avatar?: string;
   description?: string;
   instructions?: string;
   /** Harness kind, e.g. "claude-sdk", "openai-agents", "codex", "opencode", "antigravity". */
@@ -35,6 +47,8 @@ export interface AgentBundleInput {
   hostId?: string;
   /** MCP server declarations to include as inline tools entries. */
   mcpServers?: MCPServerInput[];
+  /** Sub-agent definitions bundled inside agents/<name>/config.yaml for Agent Teams. */
+  subAgents?: SubAgentInput[];
 }
 
 /**
@@ -48,6 +62,15 @@ export async function buildAgentBundle(input: AgentBundleInput): Promise<File> {
   // Build config.yaml content
   const lines: string[] = ["spec_version: 1", ""];
   lines.push(`name: ${input.name}`);
+  if (input.displayName || input.avatar) {
+    lines.push("params:");
+    if (input.displayName) {
+      lines.push(`  display_name: ${yamlQuote(input.displayName)}`);
+    }
+    if (input.avatar) {
+      lines.push(`  avatar: ${yamlQuote(input.avatar)}`);
+    }
+  }
   if (input.description) {
     lines.push(`description: ${yamlQuote(input.description)}`);
   }
@@ -67,6 +90,12 @@ export async function buildAgentBundle(input: AgentBundleInput): Promise<File> {
   lines.push("  builtins:");
   lines.push("    - web_search");
   lines.push("    - web_fetch");
+  if (input.subAgents?.length) {
+    lines.push("  agents:");
+    for (const sub of input.subAgents) {
+      lines.push(`    - ${sub.name}`);
+    }
+  }
   // Inline MCP server declarations (parsed by _parse_inline_mcp_servers).
   if (input.mcpServers?.length) {
     for (const mcp of input.mcpServers) {
@@ -109,6 +138,41 @@ export async function buildAgentBundle(input: AgentBundleInput): Promise<File> {
   ];
   if (input.instructions) {
     files.push({ name: "AGENTS.md", content: new TextEncoder().encode(input.instructions) });
+  }
+  if (input.subAgents?.length) {
+    const encoder = new TextEncoder();
+    for (const sub of input.subAgents) {
+      const subLines: string[] = ["spec_version: 1", `name: ${sub.name}`];
+      if (sub.description) {
+        subLines.push(`description: ${yamlQuote(sub.description)}`);
+      }
+      subLines.push("executor:", "  type: omnigent");
+      if (sub.model) {
+        subLines.push(`  model: ${sub.model}`);
+      }
+      subLines.push("  config:", `    harness: ${sub.harness}`);
+      if (sub.hostId) {
+        subLines.push(`    host_id: ${yamlQuote(sub.hostId)}`);
+      }
+      subLines.push(
+        "os_env:",
+        "  type: caller_process",
+        "  cwd: .",
+        "  sandbox:",
+        "    type: none",
+      );
+      if (sub.instructions) {
+        subLines.push("instructions: AGENTS.md");
+        files.push({
+          name: `agents/${sub.name}/AGENTS.md`,
+          content: encoder.encode(sub.instructions),
+        });
+      }
+      files.push({
+        name: `agents/${sub.name}/config.yaml`,
+        content: encoder.encode(subLines.join("\n") + "\n"),
+      });
+    }
   }
 
   const tarBytes = createTar(files);

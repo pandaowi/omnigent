@@ -134,6 +134,7 @@ from omnigent.host.daemon_launch import (
     wait_for_host_online,
     wait_for_runner_online,
 )
+from omnigent.models.model_fallbacks import NATIVE_ANTIGRAVITY_MODELS, native_fallback_rows
 from omnigent.native._native_resume_hint import echo_native_resume_hint
 from omnigent.native.native_coding_agents import native_shell_terminal_spec
 from omnigent.native.native_terminal import (
@@ -1806,25 +1807,9 @@ def _launch_is_headless() -> bool:
         return True
 
 
-DEFAULT_ANTIGRAVITY_FALLBACK_MODELS: list[dict[str, object]] = [
-    {"id": "gemini-4-argon-high", "displayName": "Gemini 4 Argon (High)"},
-    {"id": "gemini-4-argon-medium", "displayName": "Gemini 4 Argon (Medium)"},
-    {"id": "gemini-4-argon-low", "displayName": "Gemini 4 Argon (Low)"},
-    {"id": "gemini-3.8-flash-high", "displayName": "Gemini 3.8 Flash (High)", "isDefault": True},
-    {"id": "gemini-3.8-flash-medium", "displayName": "Gemini 3.8 Flash (Medium)"},
-    {"id": "gemini-3.8-flash-low", "displayName": "Gemini 3.8 Flash (Low)"},
-    {"id": "claude-opus-5-5-high", "displayName": "Claude Opus 5.5 (High)"},
-    {"id": "claude-opus-5-5-medium", "displayName": "Claude Opus 5.5 (Medium)"},
-    {"id": "claude-opus-5-5-low", "displayName": "Claude Opus 5.5 (Low)"},
-    {"id": "claude-sonnet-5-5-high", "displayName": "Claude Sonnet 5.5 (High)"},
-    {"id": "claude-sonnet-5-5-medium", "displayName": "Claude Sonnet 5.5 (Medium)"},
-    {"id": "claude-sonnet-5-5-low", "displayName": "Claude Sonnet 5.5 (Low)"},
-    {"id": "gpt-oss-120b-medium", "displayName": "GPT-OSS 120B (Medium)"},
-    {"id": "gemini-2.5-pro", "displayName": "Gemini 2.5 Pro"},
-    {"id": "gemini-2.5-flash", "displayName": "Gemini 2.5 Flash"},
-    {"id": "gemini-2.0-flash", "displayName": "Gemini 2.0 Flash"},
-    {"id": "gemini-1.5-pro", "displayName": "Gemini 1.5 Pro"},
-]
+DEFAULT_ANTIGRAVITY_FALLBACK_MODELS: list[dict[str, object]] = native_fallback_rows(
+    NATIVE_ANTIGRAVITY_MODELS
+)
 
 _AGY_MODEL_OPTIONS_CACHE_TTL_S = 300.0
 _agy_cached_models: tuple[float, list[dict[str, object]]] | None = None
@@ -1897,7 +1882,7 @@ def list_antigravity_cli_model_options(
     default_set = False
     for line in proc.stdout.splitlines():
         line = line.strip()
-        if not line or line.startswith("Fetching") or line.startswith("Warning"):
+        if not line or line.startswith(("Fetching", "Warning")):
             continue
         parts = line.split("\t", 1)
         if len(parts) == 2:
@@ -1913,14 +1898,16 @@ def list_antigravity_cli_model_options(
                 display_name = line
         if not model_id:
             continue
-        is_default = model_id == "gemini-3.8-flash-high"
+        is_default = model_id == NATIVE_ANTIGRAVITY_MODELS.model_ids[3]
         if is_default:
             default_set = True
-        rows.append({
-            "id": model_id,
-            "displayName": display_name or model_id,
-            "isDefault": is_default,
-        })
+        rows.append(
+            {
+                "id": model_id,
+                "displayName": display_name or model_id,
+                "isDefault": is_default,
+            }
+        )
 
     if rows and not default_set:
         rows[0]["isDefault"] = True
@@ -1928,4 +1915,3 @@ def list_antigravity_cli_model_options(
     if rows:
         _agy_cached_models = (now + _AGY_MODEL_OPTIONS_CACHE_TTL_S, rows)
     return rows
-

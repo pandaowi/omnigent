@@ -1,32 +1,21 @@
-/**
- * Admin members management page (``/settings/members``).
- * Full page view for Member Execution Settings (Runtime/Runner and Model assignments).
- * Designed for IPLabs Agent Platform with theme-matching dark glassmorphic styling,
- * responsive cards, ambient lighting, and comprehensive execution controls.
- */
+/** Member directory and per-member Runner and model access settings. */
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
 import {
   AlertCircleIcon,
   ArrowLeftIcon,
-  BuildingIcon,
   CheckCircle2Icon,
   ChevronDownIcon,
-  ClockIcon,
+  Building2Icon,
   CopyIcon,
-  CpuIcon,
   InfoIcon,
   KeyRoundIcon,
   RefreshCwIcon,
   SearchIcon,
   ServerIcon,
   ShieldCheckIcon,
-  ShieldIcon,
   SlidersHorizontalIcon,
-  SparklesIcon,
-  TerminalIcon,
   Trash2Icon,
-  UserIcon,
   UserPlusIcon,
   UsersIcon,
   XIcon,
@@ -35,12 +24,18 @@ import { toast } from "sonner";
 import { PageScroll } from "@/components/PageScroll";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import { Card, CardContent } from "@/components/ui/card";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import { ComposerAgentIcon } from "@/components/ComposerAgentIcon";
 import {
   Dialog,
   DialogContent,
   DialogDescription,
-  DialogFooter,
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
@@ -71,6 +66,49 @@ import { isSingleUserMode } from "@/lib/capabilities";
 import { isBootFallbackInfo } from "@/lib/bootCapabilities";
 import { withBasePath } from "@/lib/basePath";
 import { relativeTime, absoluteTime } from "@/lib/relativeTime";
+
+import { groupMembers, isDivisionSupervisor } from "@/lib/memberGroups";
+
+const EMPTY_MEMBER_SELECT = "__member_select_empty__";
+
+function MemberSelect({
+  value,
+  onValueChange,
+  options,
+  ...props
+}: {
+  value: string;
+  onValueChange: (value: string) => void;
+  options: { value: string; label: string; disabled?: boolean }[];
+  id?: string;
+  disabled?: boolean;
+  className?: string;
+  "aria-label"?: string;
+  "aria-describedby"?: string;
+}) {
+  return (
+    <Select
+      value={value || EMPTY_MEMBER_SELECT}
+      onValueChange={(next) => onValueChange(next === EMPTY_MEMBER_SELECT ? "" : next)}
+      disabled={props.disabled}
+    >
+      <SelectTrigger {...props}>
+        <SelectValue />
+      </SelectTrigger>
+      <SelectContent position="popper" align="start">
+        {options.map((option) => (
+          <SelectItem
+            key={option.value || EMPTY_MEMBER_SELECT}
+            value={option.value || EMPTY_MEMBER_SELECT}
+            disabled={option.disabled}
+          >
+            {option.label}
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
+  );
+}
 
 export function MembersPage() {
   const info = useServerInfo();
@@ -120,17 +158,51 @@ export function MembersPage() {
   const [filterDivision, setFilterDivision] = useState<string>("all");
   const [filterRole, setFilterRole] = useState<string>("all");
 
+  const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(new Set());
+  const managedDivisionIds = useMemo(
+    () =>
+      new Set([
+        ...(users?.find((user) => user.id === meId)?.organizations || [])
+          .filter((org) => isDivisionSupervisor(org.role))
+          .map((org) => org.id),
+        ...organizations
+          .filter((org) => org.supervisors?.includes(meId || ""))
+          .map((org) => org.id),
+      ]),
+    [users, organizations, meId],
+  );
+  const visibleOrganizations = useMemo(
+    () =>
+      meIsAdmin ? organizations : organizations.filter((org) => managedDivisionIds.has(org.id)),
+    [organizations, meIsAdmin, managedDivisionIds],
+  );
+  const directoryUsers = useMemo(
+    () =>
+      meIsAdmin
+        ? users || []
+        : (users || [])
+            .filter(
+              (user) =>
+                !user.is_admin && user.organizations?.some((org) => managedDivisionIds.has(org.id)),
+            )
+            .map((user) => ({
+              ...user,
+              organizations: user.organizations?.filter((org) => managedDivisionIds.has(org.id)),
+            })),
+    [users, meIsAdmin, managedDivisionIds],
+  );
+
   // Allowed hosts for supervisor (scoped to their division(s))
   const displayHosts = useMemo<HostItem[]>(() => {
     if (meIsAdmin) return hosts;
     const allowed = new Set<string>();
-    for (const org of organizations) {
+    for (const org of visibleOrganizations) {
       if (org.assigned_hosts) {
         for (const hid of org.assigned_hosts) allowed.add(hid);
       }
     }
     return hosts.filter((h) => allowed.has(h.host_id));
-  }, [meIsAdmin, hosts, organizations]);
+  }, [meIsAdmin, hosts, visibleOrganizations]);
 
   // Refresh users, execution assignments, and organizations
   const refreshUsers = useCallback(async () => {
@@ -170,8 +242,7 @@ export function MembersPage() {
       }
       setMeId(userId);
       const admin = typeof getCurrentIsAdmin === "function" ? getCurrentIsAdmin() : false;
-      const spv =
-        typeof getCurrentIsSupervisor === "function" ? getCurrentIsSupervisor() : false;
+      const spv = typeof getCurrentIsSupervisor === "function" ? getCurrentIsSupervisor() : false;
       setMeIsAdmin(admin);
       setIsSupervisor(spv);
       if (admin || spv) {
@@ -183,37 +254,27 @@ export function MembersPage() {
     };
   }, [isSingleUser, capabilitiesLoading, refreshUsers]);
 
-  // Filtered users calculation
-  const filteredUsers = useMemo(() => {
-    if (!users) return [];
-    return users.filter((u) => {
-      if (searchQuery.trim()) {
-        const q = searchQuery.toLowerCase().trim();
-        const matchId = u.id.toLowerCase().includes(q);
-        const matchOrg = u.organizations?.some((o) => o.name.toLowerCase().includes(q));
-        if (!matchId && !matchOrg) return false;
-      }
-      if (filterDivision !== "all") {
-        const inOrg = u.organizations?.some((o) => o.id === filterDivision);
-        if (!inOrg) return false;
-      }
-      if (filterRole === "admin" && !u.is_admin) return false;
-      if (filterRole === "supervisor") {
-        const isSpv = u.organizations?.some(
-          (o) => o.role === "supervisor" || o.role === "admin" || o.role === "lead",
-        );
-        if (!isSpv) return false;
-      }
-      if (filterRole === "member") {
-        if (u.is_admin) return false;
-        const isSpv = u.organizations?.some(
-          (o) => o.role === "supervisor" || o.role === "admin" || o.role === "lead",
-        );
-        if (isSpv) return false;
-      }
-      return true;
-    });
-  }, [users, searchQuery, filterDivision, filterRole]);
+  const memberGroups = useMemo(
+    () =>
+      groupMembers(directoryUsers, {
+        isAdmin: !!meIsAdmin,
+        managedDivisionIds,
+        division: filterDivision,
+        role: filterRole,
+        search: searchQuery,
+      }),
+    [directoryUsers, meIsAdmin, managedDivisionIds, filterDivision, filterRole, searchQuery],
+  );
+  const filteredUsers = useMemo(
+    () => [
+      ...new Map(
+        memberGroups.flatMap((group) =>
+          group.roles.flatMap((role) => role.members.map((user) => [user.id, user] as const)),
+        ),
+      ).values(),
+    ],
+    [memberGroups],
+  );
 
   // Open member execution settings page
   const openMemberExecution = async (u: AccountListEntry) => {
@@ -231,7 +292,7 @@ export function MembersPage() {
     setDetectedHarnesses(readyHarnesses);
 
     // Initial enabled harnesses
-    let initialEnabled: string[] = [];
+    let initialEnabled: string[];
     if (exec?.allowed_harnesses && exec.allowed_harnesses.length > 0) {
       initialEnabled = exec.allowed_harnesses;
     } else if (exec?.harness) {
@@ -241,8 +302,8 @@ export function MembersPage() {
         rh.harnessKey === "antigravity"
           ? "antigravity-native"
           : rh.harnessKey === "codex"
-          ? "codex-native"
-          : `${rh.harnessKey}-native`,
+            ? "codex-native"
+            : `${rh.harnessKey}-native`,
       );
     }
     setEnabledHarnesses(initialEnabled);
@@ -261,8 +322,8 @@ export function MembersPage() {
         hKey === "antigravity"
           ? "antigravity-native"
           : hKey === "codex"
-          ? "codex-native"
-          : `${hKey}-native`;
+            ? "codex-native"
+            : `${hKey}-native`;
 
       if (exec?.allowed_models && exec.allowed_models.length > 0) {
         const matching = exec.allowed_models.filter((m) => rh.models.includes(m));
@@ -297,8 +358,8 @@ export function MembersPage() {
       rh.harnessKey === "antigravity"
         ? "antigravity-native"
         : rh.harnessKey === "codex"
-        ? "codex-native"
-        : `${rh.harnessKey}-native`,
+          ? "codex-native"
+          : `${rh.harnessKey}-native`,
     );
     setEnabledHarnesses(enabled);
     setDefaultHarness(enabled[0] || "antigravity-native");
@@ -310,8 +371,8 @@ export function MembersPage() {
         rh.harnessKey === "antigravity"
           ? "antigravity-native"
           : rh.harnessKey === "codex"
-          ? "codex-native"
-          : `${rh.harnessKey}-native`;
+            ? "codex-native"
+            : `${rh.harnessKey}-native`;
       modes[hNative] = "all";
       selected[hNative] = [];
     }
@@ -383,9 +444,9 @@ export function MembersPage() {
       if (ok) {
         toast.success(`Runner and model access revoked for ${selectedMember.id}`);
         setExecutionMap((prev) => {
-          const next = { ...prev };
-          delete next[selectedMember.id];
-          return next;
+          return Object.fromEntries(
+            Object.entries(prev).filter(([id]) => id !== selectedMember.id),
+          );
         });
         setSelectedMember(null);
         void refreshUsers();
@@ -448,7 +509,8 @@ export function MembersPage() {
       if (!finalDefaultModel) {
         const rh = detectedHarnesses.find(
           (r) =>
-            r.harnessKey === finalDefaultHarness || `${r.harnessKey}-native` === finalDefaultHarness,
+            r.harnessKey === finalDefaultHarness ||
+            `${r.harnessKey}-native` === finalDefaultHarness,
         );
         finalDefaultModel = rh && rh.models.length > 0 ? rh.models[0] : "gemini-3.8-flash-high";
       }
@@ -507,11 +569,7 @@ export function MembersPage() {
     try {
       const result =
         organizations.length > 0 && inviteOrgId
-          ? await createInvite(
-              inviteAsAdmin,
-              inviteOrgId,
-              inviteAsAdmin ? "admin" : inviteRole,
-            )
+          ? await createInvite(inviteAsAdmin, inviteOrgId, inviteAsAdmin ? "admin" : inviteRole)
           : await createInvite(inviteAsAdmin);
       setPendingAction(false);
       if (!result.ok) {
@@ -571,7 +629,7 @@ export function MembersPage() {
   // ═══════════════════════════════════════════════════════════════════════
   if (isSingleUser) {
     return (
-      <PageScroll contentClassName="px-4 md:px-8" extraBottom="2.5rem">
+      <PageScroll contentClassName="px-4 md:px-8 text-foreground" extraBottom="2.5rem">
         <h1 className="mb-2 text-2xl font-bold tracking-tight text-foreground">Members</h1>
         <p className="text-sm text-muted-foreground">
           Member management is not available in single-user mode.
@@ -582,7 +640,7 @@ export function MembersPage() {
 
   if (meIsAdmin === null) {
     return (
-      <PageScroll contentClassName="px-4 md:px-8" extraBottom="2.5rem">
+      <PageScroll contentClassName="px-4 md:px-8 text-foreground" extraBottom="2.5rem">
         <h1 className="mb-2 text-2xl font-bold tracking-tight text-foreground">Members</h1>
         <p className="text-sm text-muted-foreground">Loading…</p>
       </PageScroll>
@@ -591,7 +649,7 @@ export function MembersPage() {
 
   if (!meIsAdmin && !isSupervisor) {
     return (
-      <PageScroll contentClassName="px-4 md:px-8" extraBottom="2.5rem">
+      <PageScroll contentClassName="px-4 md:px-8 text-foreground" extraBottom="2.5rem">
         <h1 className="mb-2 text-2xl font-bold tracking-tight text-foreground">Members</h1>
         <p className="text-sm text-muted-foreground">
           You don't have permission to manage members.
@@ -605,409 +663,418 @@ export function MembersPage() {
   // ═══════════════════════════════════════════════════════════════════════
   if (selectedMember) {
     const memberInitials = selectedMember.id ? selectedMember.id.slice(0, 2).toUpperCase() : "M";
+    const memberRole = selectedMember.is_admin
+      ? "Global Admin"
+      : selectedMember.organizations?.some((org) =>
+            ["supervisor", "admin", "lead"].includes(org.role),
+          )
+        ? "Supervisor"
+        : "Member";
+    const runner = displayHosts.find((host) => host.host_id === selectedHostId);
+    const startupHarness = detectedHarnesses.find(
+      (harness) =>
+        `${harness.harnessKey}-native` === defaultHarness || harness.harnessKey === defaultHarness,
+    );
+    const startupModels =
+      startupHarness?.models.filter(
+        (model) =>
+          (harnessModelModes[defaultHarness] || "all") === "all" ||
+          (harnessSelectedModels[defaultHarness] || []).includes(model),
+      ) || [];
+    const controlClass = "w-full";
 
     return (
       <PageScroll
-        maxWidthClassName="max-w-4xl"
-        contentClassName="px-4 md:px-8"
+        maxWidthClassName="max-w-6xl"
+        clearHeader={false}
+        contentClassName="px-4 md:px-8 text-foreground"
         extraBottom="2.5rem"
       >
-        {/* Navigation Breadcrumb & Hero Header */}
-        <div className="relative mb-6 overflow-hidden rounded-2xl border border-border/70 bg-gradient-to-br from-card/95 via-card/85 to-card/50 p-6 shadow-sm backdrop-blur-xl">
-          {/* Ambient decorative lighting */}
-          <div className="pointer-events-none absolute -right-16 -top-16 size-48 rounded-full bg-[#09747e]/15 blur-3xl" />
-          <div className="pointer-events-none absolute -bottom-16 right-1/4 size-44 rounded-full bg-[#ffaa07]/10 blur-3xl" />
-
-          {/* Breadcrumb */}
-          <div className="relative mb-4 flex items-center gap-2 text-xs text-muted-foreground">
+        <header className="ui-header mb-6 border-b border-border pb-6">
+          <nav
+            aria-label="Breadcrumb"
+            className="mb-5 flex items-center gap-2 text-xs text-muted-foreground"
+          >
             <button
               type="button"
               onClick={() => setSelectedMember(null)}
-              className="inline-flex items-center gap-1.5 font-medium hover:text-foreground transition-colors cursor-pointer"
+              className="rounded hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
-              <ArrowLeftIcon className="size-3.5" /> Members
+              Members
             </button>
-            <span className="opacity-40">/</span>
-            <span className="font-mono font-semibold text-[#ffaa07]">{selectedMember.id}</span>
-            <span className="opacity-40">/</span>
-            <span>Execution Settings</span>
-          </div>
-
-          <div className="relative flex flex-col sm:flex-row items-start sm:items-center justify-between gap-5">
-            <div className="flex items-center gap-4">
-              {/* Avatar Squircle */}
-              <div className="relative flex size-14 shrink-0 items-center justify-center rounded-2xl border border-[#09747e]/30 bg-gradient-to-br from-[#09747e]/25 via-[#0e2a2a] to-[#ffaa07]/20 text-lg font-bold tracking-wider text-foreground shadow-md shadow-[#09747e]/10 ring-1 ring-white/10">
-                {memberInitials}
-                <span className="absolute -bottom-1 -right-1 flex size-3.5 items-center justify-center rounded-full bg-background ring-2 ring-background">
-                  <span className="size-2 rounded-full bg-emerald-500 animate-pulse" />
-                </span>
-              </div>
-
-              <div>
-                <div className="flex flex-wrap items-center gap-2.5">
-                  <h1 className="text-xl font-bold tracking-tight text-foreground font-mono">
-                    {selectedMember.id}
-                  </h1>
-                  {selectedMember.is_admin ? (
-                    <span className="inline-flex items-center gap-1.5 rounded-full border border-[#ffaa07]/35 bg-[#ffaa07]/10 px-2.5 py-0.5 text-xs font-semibold text-[#ffaa07] shadow-sm">
-                      <ShieldCheckIcon className="size-3.5" />
-                      <span>Admin</span>
-                    </span>
-                  ) : (
-                    <span className="inline-flex items-center gap-1.5 rounded-full border border-border/60 bg-muted/40 px-2.5 py-0.5 text-xs font-medium text-muted-foreground">
-                      <UserIcon className="size-3.5" />
-                      <span>Member</span>
-                    </span>
-                  )}
-                  <span className="inline-flex items-center gap-1 rounded-md border border-emerald-500/25 bg-emerald-500/10 px-2 py-0.5 text-[11px] font-medium text-emerald-400">
-                    <span className="size-1.5 rounded-full bg-emerald-400" /> Active
-                  </span>
-                </div>
-                <p className="mt-1 flex items-center gap-1.5 text-xs text-muted-foreground">
-                  <ClockIcon className="size-3.5" />
-                  <span>
-                    Last login:{" "}
-                    {selectedMember.last_login_at
-                      ? `${relativeTime(selectedMember.last_login_at * 1000)} (${absoluteTime(selectedMember.last_login_at * 1000)})`
-                      : "Never"}
-                  </span>
-                </p>
-              </div>
-            </div>
-
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => setSelectedMember(null)}
-              className="gap-1.5 border-border/80 font-medium hover:border-border hover:bg-muted/30"
+            <span aria-hidden="true">/</span>
+            <span className="truncate">{selectedMember.id}</span>
+            <span aria-hidden="true">/</span>
+            <span className="text-foreground">Execution settings</span>
+          </nav>
+          <div className="flex flex-wrap items-center gap-3">
+            <div
+              aria-hidden="true"
+              className="flex size-10 shrink-0 items-center justify-center rounded-full border border-border bg-muted text-sm font-medium text-muted-foreground"
             >
-              <ArrowLeftIcon className="size-3.5" /> Back to Members
+              {memberInitials}
+            </div>
+            <div className="min-w-0 flex-1">
+              <h1 className="text-2xl font-semibold tracking-tight">Execution settings</h1>
+              <p className="mt-1 break-words text-sm text-muted-foreground">
+                Configure Runner and model access for{" "}
+                <span className="font-medium text-foreground">{selectedMember.id}</span>.
+              </p>
+            </div>
+            <Button variant="outline" size="sm" onClick={() => setSelectedMember(null)}>
+              <ArrowLeftIcon className="size-3.5" /> Members
             </Button>
           </div>
-        </div>
+        </header>
 
-        {/* Execution Form Card */}
-        <Card className="rounded-2xl border border-border/70 bg-gradient-to-br from-card/90 via-card/75 to-card/50 shadow-md backdrop-blur-xl">
-          <CardContent className="p-5 sm:p-7 space-y-6">
-            {/* Section: Profile Overview */}
-            <div className="space-y-3">
-              <h3 className="text-xs font-bold uppercase tracking-wider text-muted-foreground flex items-center gap-1.5">
-                <UserIcon className="size-3.5 text-[#ffaa07]" /> Member Profile
-              </h3>
-              <div className="rounded-xl border border-border/60 bg-muted/20 p-4 space-y-3">
-                <div className="grid grid-cols-1 md:grid-cols-4 gap-2 md:gap-4 items-start md:items-center">
-                  <label className="text-xs font-semibold text-muted-foreground">Username</label>
-                  <div className="md:col-span-3">
-                    <Input
-                      value={selectedMember.id}
-                      readOnly
-                      className="h-9 text-xs font-mono bg-muted/30 cursor-default"
-                    />
-                  </div>
-                </div>
-                <div className="grid grid-cols-1 md:grid-cols-4 gap-2 md:gap-4 items-start md:items-center">
-                  <label className="text-xs font-semibold text-muted-foreground">Privileges</label>
-                  <div className="md:col-span-3 text-xs text-muted-foreground leading-relaxed">
-                    {selectedMember.is_admin
-                      ? "Full Administrator privileges (can manage all sessions, runners, members, and policies)."
-                      : "Standard Member (restricted strictly to assigned sessions, runners, and allowed models)."}
-                  </div>
+        <div className="grid items-start gap-6 xl:grid-cols-[minmax(0,1fr)_240px]">
+          <div className="min-w-0 space-y-5">
+            <section
+              className="ui-card overflow-hidden rounded-xl border border-border bg-card text-card-foreground"
+              aria-labelledby="execution-runner-heading"
+            >
+              <div className="border-b border-border px-5 py-4">
+                <h2
+                  id="execution-runner-heading"
+                  className="flex items-center gap-2 text-sm font-semibold"
+                >
+                  <ServerIcon className="size-4 text-muted-foreground" /> Runner host
+                </h2>
+                <p className="mt-1 text-xs text-muted-foreground">
+                  Choose where this member can run agents.
+                </p>
+              </div>
+              <div className="ui-field grid gap-3 p-5 sm:grid-cols-[160px_minmax(0,1fr)]">
+                <label htmlFor="member-runner" className="pt-2 text-sm font-medium">
+                  Assigned Runner
+                </label>
+                <div>
+                  <MemberSelect
+                    id="member-runner"
+                    value={selectedHostId}
+                    onValueChange={(value) => void handleHostChange(value)}
+                    disabled={pendingAction}
+                    className={controlClass}
+                    aria-describedby="member-runner-help"
+                    options={[
+                      { value: "", label: "No direct Runner assignment" },
+                      ...displayHosts.map((host) => ({
+                        value: host.host_id,
+                        label: `${host.name} · ${host.status === "online" ? "Online" : "Offline"}`,
+                      })),
+                    ]}
+                  />
+                  <p
+                    id="member-runner-help"
+                    className="mt-2 text-xs leading-relaxed text-muted-foreground"
+                  >
+                    {selectedHostId
+                      ? "Harnesses and model options are detected from this Runner."
+                      : "Saving removes this member’s direct Runner assignment. Division access is managed separately."}
+                  </p>
                 </div>
               </div>
-            </div>
+            </section>
 
-            {/* Section: Execution Settings */}
-            <div className="space-y-4">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between border-b border-border/40 pb-2.5 gap-1">
-                <h3 className="text-sm font-semibold text-foreground flex items-center gap-2">
-                  <CpuIcon className="size-4 text-[#ffaa07]" />
-                  Compute Execution Environment
-                </h3>
-                <span className="text-[11px] text-muted-foreground">
-                  Configures runner host machine and per-harness allowed AI models
-                </span>
-              </div>
-
-              <div className="rounded-xl border border-border/60 bg-muted/20 p-4 sm:p-5 space-y-5">
-                {/* Runner Host Selector */}
-                <div className="grid grid-cols-1 md:grid-cols-4 gap-2 md:gap-4 items-start md:items-center">
-                  <div>
-                    <label className="text-xs font-semibold text-foreground flex items-center gap-1.5">
-                      <ServerIcon className="size-3.5 text-[#09747e]" />
-                      Runtime Runner
-                    </label>
-                    <p className="text-[11px] text-muted-foreground mt-0.5">
-                      Target execution machine
+            {selectedHostId && (
+              <section
+                className="ui-card overflow-hidden rounded-xl border border-border bg-card text-card-foreground"
+                aria-labelledby="execution-harness-heading"
+              >
+                <div className="border-b border-border px-5 py-4">
+                  <h2 id="execution-harness-heading" className="text-sm font-semibold">
+                    Harness &amp; model access
+                  </h2>
+                  <p className="mt-1 text-xs text-muted-foreground">
+                    Enable the harnesses this member can use, then choose their model policy.
+                  </p>
+                </div>
+                <div className="space-y-3 p-5">
+                  {detectedHarnesses.length === 0 && (
+                    <p className="rounded-lg border border-dashed border-border p-5 text-sm text-muted-foreground">
+                      No harnesses detected. Check that the Runner is connected and its CLI tools
+                      are installed.
                     </p>
-                  </div>
-                  <div className="md:col-span-3">
-                    <div className="relative">
-                      <select
-                        value={selectedHostId}
-                        onChange={(e) => void handleHostChange(e.target.value)}
-                        className="flex h-10 w-full rounded-lg border border-input bg-card/90 px-3.5 py-2 text-xs shadow-sm font-medium focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#ffaa07] appearance-none cursor-pointer text-foreground"
+                  )}
+                  {detectedHarnesses.map((harness) => {
+                    const harnessNative = `${harness.harnessKey}-native`;
+                    const enabled = enabledHarnesses.includes(harnessNative);
+                    const mode = harnessModelModes[harnessNative] || "all";
+                    const selected = harnessSelectedModels[harnessNative] || [];
+                    const visibleModels = harness.models.filter((model) =>
+                      model
+                        .toLowerCase()
+                        .includes((modelFilter[harnessNative] || "").toLowerCase().trim()),
+                    );
+                    return (
+                      <div
+                        key={harnessNative}
+                        className="overflow-hidden rounded-lg border border-border"
                       >
-                        <option value="">None (No Runner Assigned — Revoke)</option>
-                        {displayHosts.map((h) => (
-                          <option key={h.host_id} value={h.host_id}>
-                            {h.status === "online" ? "● " : "○ "} {h.name}{" "}
-                            {h.status === "online" ? "— ONLINE" : "— OFFLINE"}
-                          </option>
-                        ))}
-                      </select>
-                      <div className="pointer-events-none absolute inset-y-0 right-0 flex items-center px-3.5 text-muted-foreground">
-                        <ChevronDownIcon className="size-4" />
-                      </div>
-                    </div>
-                  </div>
-                </div>
-
-                {/* Detected Harnesses & Model Permissions */}
-                {selectedHostId && detectedHarnesses.length > 0 && (
-                  <div className="space-y-4 pt-4 border-t border-border/40">
-                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1.5">
-                      <label className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
-                        Harnesses &amp; Model Access Control
-                      </label>
-                      <span className="text-[11px] text-muted-foreground">
-                        Enable harnesses and customize permitted models
-                      </span>
-                    </div>
-
-                    <div className="space-y-3.5">
-                      {detectedHarnesses.map((rh) => {
-                        const hNative =
-                          rh.harnessKey === "antigravity"
-                            ? "antigravity-native"
-                            : rh.harnessKey === "codex"
-                            ? "codex-native"
-                            : `${rh.harnessKey}-native`;
-                        const isEnabled = enabledHarnesses.includes(hNative);
-                        const isDefault = defaultHarness === hNative;
-                        const currentMode = harnessModelModes[hNative] || "all";
-                        const selectedModels = harnessSelectedModels[hNative] || [];
-
-                        return (
-                          <div
-                            key={hNative}
-                            className={`rounded-xl border transition-all ${
-                              isEnabled
-                                ? "border-[#ffaa07]/40 bg-card/85 shadow-sm"
-                                : "border-border/40 bg-muted/10 opacity-60"
-                            }`}
-                          >
-                            {/* Harness Header */}
-                            <div className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-border/30">
-                              <div className="flex items-center gap-3">
-                                <label className="flex items-center gap-2.5 cursor-pointer select-none">
-                                  <input
-                                    type="checkbox"
-                                    checked={isEnabled}
-                                    onChange={() => toggleHarness(hNative)}
-                                    className="size-4 rounded border-input accent-[#ffaa07] cursor-pointer"
-                                  />
-                                  <span className="text-xs font-bold flex items-center gap-1.5 text-foreground">
-                                    {rh.harnessKey === "antigravity" ? (
-                                      <SparklesIcon className="size-3.5 text-[#ffaa07]" />
-                                    ) : (
-                                      <TerminalIcon className="size-3.5 text-cyan-400" />
-                                    )}
-                                    {rh.harnessName}
-                                  </span>
-                                </label>
-                                <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 font-mono text-[10px] text-emerald-400">
-                                  <span className="size-1.5 rounded-full bg-emerald-400" /> Ready on
-                                  Runner
+                        <div className="flex items-center justify-between gap-3 bg-muted/15 px-4 py-3">
+                          <label className="flex min-w-0 cursor-pointer items-center gap-3 text-sm font-medium">
+                            <input
+                              type="checkbox"
+                              checked={enabled}
+                              onChange={() => toggleHarness(harnessNative)}
+                              disabled={pendingAction}
+                              className="size-4 shrink-0 accent-primary"
+                            />
+                            <ComposerAgentIcon
+                              agent={{ name: harness.harnessKey, harness: harness.harnessKey }}
+                            />
+                            <span className="truncate">{harness.harnessName}</span>
+                          </label>
+                          <span className="shrink-0 text-xs text-muted-foreground">
+                            {enabled ? `${harness.models.length} models` : "Disabled"}
+                          </span>
+                        </div>
+                        {enabled && (
+                          <div className="space-y-4 border-t border-border p-4">
+                            <fieldset
+                              className="flex flex-wrap gap-x-5 gap-y-3"
+                              disabled={pendingAction}
+                            >
+                              <legend className="mb-3 text-xs font-medium text-muted-foreground">
+                                Allowed models
+                              </legend>
+                              <label className="flex cursor-pointer items-center gap-2 text-sm">
+                                <input
+                                  type="radio"
+                                  name={`model-policy-${harnessNative}`}
+                                  checked={mode === "all"}
+                                  onChange={() =>
+                                    setHarnessMode(harnessNative, "all", harness.models)
+                                  }
+                                  className="size-4 accent-primary"
+                                />
+                                All models
+                              </label>
+                              <label className="flex cursor-pointer items-center gap-2 text-sm">
+                                <input
+                                  type="radio"
+                                  name={`model-policy-${harnessNative}`}
+                                  checked={mode === "custom"}
+                                  onChange={() =>
+                                    setHarnessMode(harnessNative, "custom", harness.models)
+                                  }
+                                  className="size-4 accent-primary"
+                                />
+                                Selected models{" "}
+                                <span className="text-xs tabular-nums text-muted-foreground">
+                                  ({selected.length})
                                 </span>
-                              </div>
-
-                              {isEnabled && (
-                                <div className="flex items-center gap-2">
-                                  {isDefault ? (
-                                    <Badge className="text-[11px] py-0.5 px-2.5 bg-[#ffaa07]/20 text-[#ffaa07] border-[#ffaa07]/40 flex items-center gap-1">
-                                      ★ Default Starting Harness
-                                    </Badge>
-                                  ) : (
-                                    <Button
-                                      type="button"
-                                      variant="ghost"
-                                      size="sm"
-                                      onClick={() => setDefaultHarness(hNative)}
-                                      className="h-7 text-xs text-muted-foreground hover:text-foreground"
-                                    >
-                                      Set as Default
-                                    </Button>
+                              </label>
+                            </fieldset>
+                            {mode === "all" ? (
+                              <p className="text-xs text-muted-foreground">
+                                This harness uses an unrestricted model policy.
+                              </p>
+                            ) : (
+                              <div className="space-y-3">
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <div className="relative min-w-40 flex-1">
+                                    <SearchIcon className="pointer-events-none absolute left-3 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
+                                    <Input
+                                      aria-label={`Search ${harness.harnessName} models`}
+                                      placeholder="Search models…"
+                                      value={modelFilter[harnessNative] || ""}
+                                      onChange={(event) =>
+                                        setModelFilter((previous) => ({
+                                          ...previous,
+                                          [harnessNative]: event.target.value,
+                                        }))
+                                      }
+                                      className="h-9 bg-background pl-9 text-sm"
+                                    />
+                                  </div>
+                                  <Button
+                                    variant="ghost"
+                                    size="sm"
+                                    onClick={() =>
+                                      selectAllModelsForHarness(harnessNative, harness.models)
+                                    }
+                                    disabled={pendingAction}
+                                  >
+                                    Select all
+                                  </Button>
+                                  <Button
+                                    variant="ghost"
+                                    size="sm"
+                                    onClick={() => clearAllModelsForHarness(harnessNative)}
+                                    disabled={pendingAction}
+                                  >
+                                    Clear
+                                  </Button>
+                                </div>
+                                <div className="max-h-64 overflow-y-auto rounded-md border border-border divide-y divide-border">
+                                  {visibleModels.length === 0 && (
+                                    <p className="px-3 py-5 text-center text-sm text-muted-foreground">
+                                      No matching models.
+                                    </p>
                                   )}
-                                </div>
-                              )}
-                            </div>
-
-                            {/* Harness Model Mode Configuration */}
-                            {isEnabled && (
-                              <div className="p-4 bg-muted/10 space-y-3">
-                                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                                  <span className="text-xs font-medium text-foreground">
-                                    Allowed Models for {rh.harnessName}:
-                                  </span>
-                                  <div className="flex items-center gap-1.5 bg-muted/40 p-1 rounded-lg border border-border/50">
-                                    <button
-                                      type="button"
-                                      onClick={() => setHarnessMode(hNative, "all", rh.models)}
-                                      className={`px-2.5 py-1 text-xs rounded-md font-medium transition-all cursor-pointer ${
-                                        currentMode === "all"
-                                          ? "bg-card text-foreground shadow-xs font-semibold"
-                                          : "text-muted-foreground hover:text-foreground"
-                                      }`}
+                                  {visibleModels.map((model) => (
+                                    <label
+                                      key={model}
+                                      className="flex cursor-pointer items-center gap-3 px-3 py-2.5 hover:bg-muted/30"
                                     >
-                                      All Models ({rh.models.length})
-                                    </button>
-                                    <button
-                                      type="button"
-                                      onClick={() => setHarnessMode(hNative, "custom", rh.models)}
-                                      className={`px-2.5 py-1 text-xs rounded-md font-medium transition-all cursor-pointer ${
-                                        currentMode === "custom"
-                                          ? "bg-[#ffaa07] text-[#061212] font-semibold shadow-xs"
-                                          : "text-muted-foreground hover:text-foreground"
-                                      }`}
-                                    >
-                                      Custom Allowed Models ({selectedModels.length})
-                                    </button>
-                                  </div>
+                                      <input
+                                        type="checkbox"
+                                        checked={selected.includes(model)}
+                                        onChange={() => toggleModelForHarness(harnessNative, model)}
+                                        disabled={pendingAction}
+                                        className="size-4 shrink-0 accent-primary"
+                                      />
+                                      <span className="min-w-0 break-all font-mono text-xs">
+                                        {model}
+                                      </span>
+                                    </label>
+                                  ))}
                                 </div>
-
-                                {currentMode === "custom" && (
-                                  <div className="pt-2 space-y-2.5 border-t border-border/30">
-                                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                                      <div className="relative flex-1 max-w-xs">
-                                        <SearchIcon className="absolute left-2.5 top-1/2 -translate-y-1/2 size-3 text-muted-foreground pointer-events-none" />
-                                        <Input
-                                          type="text"
-                                          placeholder="Search model name..."
-                                          value={modelFilter[hNative] || ""}
-                                          onChange={(e) =>
-                                            setModelFilter((prev) => ({
-                                              ...prev,
-                                              [hNative]: e.target.value,
-                                            }))
-                                          }
-                                          className="pl-7 h-7 text-xs bg-card/80"
-                                        />
-                                      </div>
-                                      <div className="flex items-center gap-2">
-                                        <Button
-                                          type="button"
-                                          variant="ghost"
-                                          size="sm"
-                                          className="h-6 text-[11px] text-muted-foreground hover:text-foreground"
-                                          onClick={() =>
-                                            selectAllModelsForHarness(hNative, rh.models)
-                                          }
-                                        >
-                                          Select All
-                                        </Button>
-                                        <span className="text-border">|</span>
-                                        <Button
-                                          type="button"
-                                          variant="ghost"
-                                          size="sm"
-                                          className="h-6 text-[11px] text-muted-foreground hover:text-foreground"
-                                          onClick={() => clearAllModelsForHarness(hNative)}
-                                        >
-                                          Clear All
-                                        </Button>
-                                      </div>
-                                    </div>
-
-                                    {/* Model Pills Grid */}
-                                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-56 overflow-y-auto p-1 pr-1.5">
-                                      {rh.models
-                                        .filter((m) => {
-                                          const filter = (modelFilter[hNative] || "")
-                                            .toLowerCase()
-                                            .trim();
-                                          return !filter || m.toLowerCase().includes(filter);
-                                        })
-                                        .map((m) => {
-                                          const checked = selectedModels.includes(m);
-                                          const isModelDefault = defaultModel === m;
-                                          const modelName = m.includes("/") ? m.split("/")[1] : m;
-
-                                          return (
-                                            <div
-                                              key={m}
-                                              className={`flex items-center justify-between gap-2 p-2 rounded-lg border text-xs transition-all ${
-                                                checked
-                                                  ? "border-[#ffaa07]/40 bg-[#ffaa07]/5"
-                                                  : "border-border/40 bg-card/40 opacity-70"
-                                              }`}
-                                            >
-                                              <label className="flex items-center gap-2 cursor-pointer select-none min-w-0 flex-1">
-                                                <input
-                                                  type="checkbox"
-                                                  checked={checked}
-                                                  onChange={() =>
-                                                    toggleModelForHarness(hNative, m)
-                                                  }
-                                                  className="size-3.5 rounded border-input accent-[#ffaa07] cursor-pointer"
-                                                />
-                                                <span
-                                                  className={`font-mono text-[11px] truncate ${checked ? "font-semibold text-foreground" : "text-muted-foreground"}`}
-                                                  title={m}
-                                                >
-                                                  {modelName}
-                                                </span>
-                                              </label>
-
-                                              {checked && (
-                                                <button
-                                                  type="button"
-                                                  onClick={() => setDefaultModel(m)}
-                                                  title="Set as default model for this member"
-                                                  className={`text-[10px] px-2 py-0.5 rounded transition-all shrink-0 font-medium cursor-pointer ${
-                                                    isModelDefault
-                                                      ? "bg-[#ffaa07] text-[#061212] font-bold shadow-xs"
-                                                      : "text-muted-foreground bg-muted/60 hover:bg-muted hover:text-foreground"
-                                                  }`}
-                                                >
-                                                  {isModelDefault ? "Default" : "Make Default"}
-                                                </button>
-                                              )}
-                                            </div>
-                                          );
-                                        })}
-                                    </div>
-                                  </div>
-                                )}
                               </div>
                             )}
                           </div>
-                        );
-                      })}
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </section>
+            )}
+
+            {selectedHostId && enabledHarnesses.length > 0 && detectedHarnesses.length > 0 && (
+              <section
+                className="ui-card overflow-hidden rounded-xl border border-border bg-card text-card-foreground"
+                aria-labelledby="execution-defaults-heading"
+              >
+                <div className="border-b border-border px-5 py-4">
+                  <h2 id="execution-defaults-heading" className="text-sm font-semibold">
+                    Startup defaults
+                  </h2>
+                  <p className="mt-1 text-xs text-muted-foreground">
+                    Choose the initial harness and model for new sessions.
+                  </p>
+                </div>
+                <div className="divide-y divide-border px-5">
+                  <div className="ui-field grid gap-3 py-5 sm:grid-cols-[160px_minmax(0,1fr)]">
+                    <label htmlFor="member-default-harness" className="pt-2 text-sm font-medium">
+                      Default harness
+                    </label>
+                    <MemberSelect
+                      id="member-default-harness"
+                      className={controlClass}
+                      value={enabledHarnesses.includes(defaultHarness) ? defaultHarness : ""}
+                      disabled={pendingAction}
+                      onValueChange={(value) => {
+                        setDefaultHarness(value);
+                        setDefaultModel("");
+                      }}
+                      options={[
+                        { value: "", label: "Select a harness", disabled: true },
+                        ...detectedHarnesses
+                          .filter((harness) =>
+                            enabledHarnesses.includes(`${harness.harnessKey}-native`),
+                          )
+                          .map((harness) => ({
+                            value: `${harness.harnessKey}-native`,
+                            label: harness.harnessName,
+                          })),
+                      ]}
+                    />
+                  </div>
+                  <div className="ui-field grid gap-3 py-5 sm:grid-cols-[160px_minmax(0,1fr)]">
+                    <label htmlFor="member-default-model" className="pt-2 text-sm font-medium">
+                      Default model
+                    </label>
+                    <div>
+                      <MemberSelect
+                        id="member-default-model"
+                        className={controlClass}
+                        value={defaultModel}
+                        disabled={pendingAction || startupModels.length === 0}
+                        onValueChange={setDefaultModel}
+                        aria-describedby="member-model-help"
+                        options={[
+                          { value: "", label: "Automatic" },
+                          ...(defaultModel && !startupModels.includes(defaultModel)
+                            ? [
+                                {
+                                  value: defaultModel,
+                                  label: `${defaultModel} (not available)`,
+                                  disabled: true,
+                                },
+                              ]
+                            : []),
+                          ...startupModels.map((model) => ({ value: model, label: model })),
+                        ]}
+                      />
+                      <p id="member-model-help" className="mt-2 text-xs text-muted-foreground">
+                        {startupModels.length === 0
+                          ? "Enable a harness and allow a model to choose a default."
+                          : "Only allowed models are listed. Automatic lets the platform choose a default."}
+                      </p>
                     </div>
                   </div>
-                )}
+                </div>
+              </section>
+            )}
+            <footer className="ui-savebar sticky bottom-0 z-10 flex flex-wrap items-center justify-between gap-3 border-t border-border bg-background py-4">
+              <span className="text-xs text-muted-foreground">
+                Changes take effect after saving.
+              </span>
+              <div className="flex items-center gap-2">
+                <Button
+                  variant="outline"
+                  disabled={pendingAction}
+                  onClick={() => setSelectedMember(null)}
+                >
+                  Cancel
+                </Button>
+                <Button onClick={handleSaveExecution} disabled={pendingAction}>
+                  {pendingAction ? "Saving…" : "Save settings"}
+                </Button>
               </div>
-            </div>
-
-            {/* Actions Footer */}
-            <div className="flex flex-col-reverse sm:flex-row justify-end gap-2.5 pt-4 border-t border-border/50">
-              <Button
-                variant="outline"
-                className="w-full sm:w-auto font-medium"
-                onClick={() => setSelectedMember(null)}
-              >
-                Cancel
-              </Button>
-              <Button
-                onClick={handleSaveExecution}
-                disabled={pendingAction}
-                className="w-full sm:w-auto px-6 bg-gradient-to-r from-[#ffaa07] to-[#f59e0b] font-semibold text-[#061212] shadow-md shadow-[#ffaa07]/20 hover:from-[#ffb82e] hover:to-[#ffaa07] transition-all disabled:opacity-50"
-              >
-                {pendingAction ? "Saving…" : "Save Execution Settings"}
-              </Button>
-            </div>
-          </CardContent>
-        </Card>
+            </footer>
+          </div>
+          <aside
+            className="space-y-5 border-t border-border pt-5 xl:border-l xl:border-t-0 xl:pl-5 xl:pt-1"
+            aria-label="Member properties"
+          >
+            <h2 className="text-sm font-semibold">Properties</h2>
+            <dl className="space-y-5 text-sm">
+              <div>
+                <dt className="text-xs text-muted-foreground">Account</dt>
+                <dd className="mt-1">
+                  {selectedMember.has_password ? "Local account" : "External identity"}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-xs text-muted-foreground">Role</dt>
+                <dd className="mt-1">{memberRole}</dd>
+              </div>
+              <div>
+                <dt className="text-xs text-muted-foreground">Divisions</dt>
+                <dd className="mt-1 break-words">
+                  {selectedMember.organizations?.map((org) => org.name).join(", ") || "No division"}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-xs text-muted-foreground">Runner</dt>
+                <dd className="mt-1 break-words">{runner?.name || "No direct assignment"}</dd>
+              </div>
+              {runner && (
+                <div>
+                  <dt className="text-xs text-muted-foreground">Connection</dt>
+                  <dd className="mt-1">{runner.status === "online" ? "Online" : "Offline"}</dd>
+                </div>
+              )}
+            </dl>
+            <p className="border-t border-border pt-4 text-xs leading-relaxed text-muted-foreground">
+              Runner and model settings control this member’s execution access. Division policies
+              continue to apply.
+            </p>
+          </aside>
+        </div>
       </PageScroll>
     );
   }
@@ -1015,474 +1082,527 @@ export function MembersPage() {
   // ═══════════════════════════════════════════════════════════════════════
   // VIEW 2: MEMBERS LIST OVERVIEW (DEFAULT PAGE)
   // ═══════════════════════════════════════════════════════════════════════
-  const totalCount = users?.length ?? 0;
+  const totalCount = directoryUsers.length;
   const adminCount =
-    users?.filter(
+    directoryUsers.filter(
       (u) =>
         u.is_admin ||
         u.organizations?.some(
           (o) => o.role === "supervisor" || o.role === "admin" || o.role === "lead",
         ),
     ).length ?? 0;
-  const onlineRunners = hosts.filter((h) => h.status === "online").length;
+  const onlineRunners = displayHosts.filter((h) => h.status === "online").length;
 
   return (
-    <PageScroll maxWidthClassName="max-w-6xl" contentClassName="px-4 md:px-8" extraBottom="2.5rem">
-      {/* Hero Header Card */}
-      <div className="relative mb-6 overflow-hidden rounded-2xl border border-border/70 bg-gradient-to-br from-card/95 via-card/85 to-card/50 p-6 shadow-sm backdrop-blur-xl">
-        {/* Ambient decorative lighting */}
-        <div className="pointer-events-none absolute -right-16 -top-16 size-48 rounded-full bg-[#09747e]/15 blur-3xl" />
-        <div className="pointer-events-none absolute -bottom-16 right-1/4 size-44 rounded-full bg-[#ffaa07]/10 blur-3xl" />
-
-        <div className="relative flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div className="flex items-center gap-4">
-            <div className="relative flex size-12 shrink-0 items-center justify-center rounded-2xl border border-[#ffaa07]/30 bg-gradient-to-br from-[#ffaa07]/20 via-[#0e2a2a] to-[#09747e]/20 text-[#ffaa07] shadow-sm">
-              <UsersIcon className="size-6" />
-            </div>
-            <div>
-              <h1 className="settings-page-title text-2xl font-bold tracking-tight text-foreground">
-                Members
-              </h1>
-              <p className="text-xs text-muted-foreground mt-0.5">
-                Manage user accounts, assign compute runners, and configure model access policies.
-              </p>
-            </div>
+    <PageScroll
+      maxWidthClassName="max-w-none"
+      clearHeader={false}
+      contentClassName="px-4 md:px-8 text-foreground"
+      extraBottom="2.5rem"
+    >
+      <header className="ui-header mb-6 flex flex-col gap-4 border-b border-border pb-6 sm:flex-row sm:items-start sm:justify-between">
+        <div>
+          <p className="mb-2 text-xs text-muted-foreground">Administration / People</p>
+          <div className="flex items-center gap-3">
+            <h1 className="settings-page-title text-2xl font-semibold tracking-tight">Members</h1>
+            <Badge variant="secondary" className="tabular-nums">
+              {users === null ? "…" : totalCount}
+            </Badge>
           </div>
-
-          <div className="flex items-center gap-2">
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => void refreshUsers()}
-              disabled={isRefreshing}
-              className="gap-1.5 border-border/80 text-muted-foreground hover:text-foreground"
-              title="Refresh members list"
-            >
-              <RefreshCwIcon className={`size-3.5 ${isRefreshing ? "animate-spin" : ""}`} />
-              <span className="hidden sm:inline">Refresh</span>
-            </Button>
-            {manageable && (
+          <p className="mt-2 max-w-xl text-sm text-muted-foreground">
+            Manage your people, division membership, and access to Runners and models.
+          </p>
+        </div>
+        <div className="flex items-center gap-2">
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => void refreshUsers()}
+            disabled={isRefreshing}
+            aria-label="Refresh members list"
+          >
+            <RefreshCwIcon className={`size-4 ${isRefreshing ? "animate-spin" : ""}`} /> Refresh
+          </Button>
+          {manageable && (
+            <div data-settings-item="members-invite">
               <Button
                 size="sm"
                 onClick={() => setShowCreateInvite(true)}
                 disabled={pendingAction}
-                className="gap-1.5 bg-gradient-to-r from-[#ffaa07] to-[#f59e0b] font-semibold text-[#061212] shadow-md shadow-[#ffaa07]/20 hover:from-[#ffb82e] hover:to-[#ffaa07] transition-all"
+                aria-label="Invite member"
+                data-settings-control="members-invite:invite"
               >
-                <UserPlusIcon className="size-3.5" />
-                <span>Invite member</span>
+                <UserPlusIcon className="size-4" /> Invite member
               </Button>
-            )}
-          </div>
+            </div>
+          )}
         </div>
-      </div>
+      </header>
 
-      {/* OIDC Information Notice */}
       {!manageable && (
-        <div className="mb-5 flex items-center gap-3 rounded-xl border border-border/70 bg-card/60 p-4 text-xs text-muted-foreground backdrop-blur-sm">
-          <InfoIcon className="size-4 shrink-0 text-[#ffaa07]" />
-          <span>
-            Single Sign-On (OIDC) is active. Members are provisioned automatically on first sign-in
-            via your identity provider. Local invite, password reset, and removal actions are
-            disabled.
-          </span>
+        <div className="mb-5 flex items-start gap-3 rounded-lg border border-border bg-muted/30 p-4 text-sm text-muted-foreground">
+          <InfoIcon className="mt-0.5 size-4 shrink-0" />
+          <p>
+            Single Sign-On is active. Members are added on first sign-in through your identity
+            provider. Invitations, password resets, and account removal are managed there.
+          </p>
         </div>
       )}
-
-      {/* Error alert */}
       {loadError && (
-        <div className="mb-5 flex items-center justify-between gap-3 rounded-xl border border-destructive/40 bg-destructive/10 p-4 text-xs text-destructive">
-          <div className="flex items-center gap-2">
-            <AlertCircleIcon className="size-4 shrink-0" />
-            <span>Failed to load members: {loadError}</span>
-          </div>
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={() => void refreshUsers()}
-            className="h-7 text-xs"
-          >
+        <div
+          role="alert"
+          className="mb-5 flex items-center justify-between gap-3 rounded-lg border border-destructive/30 p-4 text-sm text-destructive"
+        >
+          <span className="flex items-center gap-2">
+            <AlertCircleIcon className="size-4" /> Failed to load members: {loadError}
+          </span>
+          <Button variant="ghost" size="sm" onClick={() => void refreshUsers()}>
             Retry
           </Button>
         </div>
       )}
 
-      {/* Stats Cards */}
-      <div className="mb-5 grid grid-cols-2 md:grid-cols-4 gap-3">
-        <div className="rounded-xl border border-border/70 bg-card/60 p-4 backdrop-blur-sm">
-          <div className="flex items-center justify-between text-muted-foreground">
-            <span className="text-xs font-medium">Total Members</span>
-            <UsersIcon className="size-4 text-[#ffaa07]" />
-          </div>
-          <div className="mt-2 text-2xl font-bold tracking-tight text-foreground">{totalCount}</div>
+      <dl className="mb-6 grid grid-cols-2 divide-x divide-border rounded-lg border border-border bg-card sm:grid-cols-4">
+        <div className="px-4 py-3">
+          <dt className="text-xs text-muted-foreground">Members</dt>
+          <dd className="mt-1 text-xl font-semibold tabular-nums">
+            {users === null ? "—" : totalCount}
+          </dd>
         </div>
-
-        <div className="rounded-xl border border-border/70 bg-card/60 p-4 backdrop-blur-sm">
-          <div className="flex items-center justify-between text-muted-foreground">
-            <span className="text-xs font-medium">Privileged Users</span>
-            <ShieldCheckIcon className="size-4 text-[#ffaa07]" />
-          </div>
-          <div className="mt-2 text-2xl font-bold tracking-tight text-foreground">{adminCount}</div>
+        <div className="px-4 py-3">
+          <dt className="text-xs text-muted-foreground">Admins &amp; supervisors</dt>
+          <dd className="mt-1 text-xl font-semibold tabular-nums">
+            {users === null ? "—" : adminCount}
+          </dd>
         </div>
-
-        <div className="rounded-xl border border-border/70 bg-card/60 p-4 backdrop-blur-sm">
-          <div className="flex items-center justify-between text-muted-foreground">
-            <span className="text-xs font-medium">Active Runners</span>
-            <ServerIcon className="size-4 text-emerald-400" />
-          </div>
-          <div className="mt-2 text-2xl font-bold tracking-tight text-foreground">
-            {onlineRunners} <span className="text-xs font-normal text-muted-foreground">/ {hosts.length}</span>
-          </div>
+        <div className="border-t border-border px-4 py-3 sm:border-t-0">
+          <dt className="text-xs text-muted-foreground">Runners online</dt>
+          <dd className="mt-1 text-xl font-semibold tabular-nums">
+            {users === null ? (
+              "—"
+            ) : (
+              <>
+                {onlineRunners}
+                <span className="ml-1 text-xs font-normal text-muted-foreground">
+                  / {displayHosts.length}
+                </span>
+              </>
+            )}
+          </dd>
         </div>
-
-        <div className="rounded-xl border border-border/70 bg-card/60 p-4 backdrop-blur-sm">
-          <div className="flex items-center justify-between text-muted-foreground">
-            <span className="text-xs font-medium">Divisions</span>
-            <BuildingIcon className="size-4 text-[#09747e]" />
-          </div>
-          <div className="mt-2 text-2xl font-bold tracking-tight text-foreground">
-            {organizations.length > 0 ? organizations.length : 1}
-          </div>
+        <div className="border-t border-border px-4 py-3 sm:border-t-0">
+          <dt className="text-xs text-muted-foreground">Divisions</dt>
+          <dd className="mt-1 text-xl font-semibold tabular-nums">
+            {users === null ? "—" : visibleOrganizations.length}
+          </dd>
         </div>
-      </div>
+      </dl>
 
-      {/* Filter and Search Bar */}
-      <div className="mb-4 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 rounded-xl border border-border/70 bg-card/60 p-3 backdrop-blur-sm">
-        <div className="flex flex-1 flex-wrap items-center gap-2.5">
-          {/* Search Box */}
-          <div className="relative flex-1 min-w-[180px] sm:max-w-xs">
-            <SearchIcon className="absolute left-2.5 top-1/2 -translate-y-1/2 size-3.5 text-muted-foreground pointer-events-none" />
+      <section
+        className="ui-card overflow-hidden rounded-xl border border-border bg-card text-card-foreground"
+        data-settings-item="members-list"
+        aria-label="Member directory"
+      >
+        <div className="flex flex-wrap items-center gap-2 border-b border-border p-3">
+          <div className="relative min-w-48 flex-1 sm:max-w-sm">
+            <SearchIcon className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
             <Input
-              type="text"
-              placeholder="Search member or division..."
+              aria-label="Search members"
+              placeholder="Search members or divisions…"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              className="pl-8 h-8 text-xs bg-card/80 border-border/70"
+              className="h-8 bg-background pl-9 pr-8 text-sm"
             />
             {searchQuery && (
               <button
                 type="button"
+                aria-label="Clear search"
                 onClick={() => setSearchQuery("")}
-                className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+                className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-1 text-muted-foreground hover:text-foreground"
               >
-                <XIcon className="size-3" />
+                <XIcon className="size-3.5" />
               </button>
             )}
           </div>
-
-          {/* Division Filter */}
-          <select
+          <MemberSelect
+            aria-label="Filter by division"
             value={filterDivision}
-            onChange={(e) => setFilterDivision(e.target.value)}
-            className="h-8 rounded-lg border border-border/70 bg-card/80 px-2.5 text-xs shadow-xs focus:outline-none focus:ring-1 focus:ring-[#ffaa07] text-foreground cursor-pointer"
-          >
-            <option value="all">All Divisions</option>
-            {organizations.map((org) => (
-              <option key={org.id} value={org.id}>
-                {org.name}
-              </option>
-            ))}
-          </select>
-
-          {/* Role Filter */}
-          <select
+            onValueChange={setFilterDivision}
+            className="w-44 max-w-full"
+            options={[
+              { value: "all", label: "All divisions" },
+              ...visibleOrganizations.map((org) => ({ value: org.id, label: org.name })),
+            ]}
+          />
+          <MemberSelect
+            aria-label="Filter by role"
             value={filterRole}
-            onChange={(e) => setFilterRole(e.target.value)}
-            className="h-8 rounded-lg border border-border/70 bg-card/80 px-2.5 text-xs shadow-xs focus:outline-none focus:ring-1 focus:ring-[#ffaa07] text-foreground cursor-pointer"
+            onValueChange={setFilterRole}
+            className="w-40"
+            options={[
+              { value: "all", label: "All roles" },
+              ...(meIsAdmin ? [{ value: "admin", label: "Global Admin" }] : []),
+              { value: "supervisor", label: "Supervisor" },
+              { value: "member", label: "Member" },
+            ]}
+          />
+          <span
+            className="ml-auto px-1 text-xs text-muted-foreground tabular-nums"
+            aria-live="polite"
           >
-            <option value="all">All Roles</option>
-            <option value="admin">Global Admin</option>
-            <option value="supervisor">Supervisor</option>
-            <option value="member">Member</option>
-          </select>
+            {filteredUsers.length} of {totalCount}
+          </span>
         </div>
-
-        <div className="text-xs text-muted-foreground whitespace-nowrap font-medium self-end sm:self-center">
-          Showing <span className="font-semibold text-foreground">{filteredUsers.length}</span> of{" "}
-          {users?.length || 0} members
-        </div>
-      </div>
-
-      {/* Members Table */}
-      <div className="rounded-2xl border border-border/70 bg-gradient-to-br from-card/90 via-card/80 to-card/50 shadow-md backdrop-blur-xl overflow-x-auto">
-        <table className="w-full text-xs min-w-[780px]">
-          <thead className="bg-muted/30 text-muted-foreground text-[11px] uppercase tracking-wider border-b border-border/60">
-            <tr>
-              <th className="px-5 py-3.5 text-left font-semibold">Member</th>
-              <th className="px-4 py-3.5 text-left font-semibold">Role &amp; Division</th>
-              <th className="px-4 py-3.5 text-left font-semibold">Runtime / Runner</th>
-              <th className="px-4 py-3.5 text-left font-semibold">Model Policy</th>
-              <th className="px-4 py-3.5 text-left font-semibold whitespace-nowrap">Last Active</th>
-              <th className="px-5 py-3.5 text-right font-semibold whitespace-nowrap">Actions</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-border/50">
-            {users !== null && users.length === 0 ? (
+        <div
+          className="overflow-x-auto"
+          data-settings-region="members-list:members"
+          aria-busy={users === null || isRefreshing}
+        >
+          <table className="w-full min-w-[1040px] table-fixed text-sm">
+            <colgroup>
+              <col className="w-[18%]" />
+              <col className="w-[22%]" />
+              <col />
+              <col className="w-[16%]" />
+              <col className="w-[9%]" />
+              <col className="w-48" />
+            </colgroup>
+            <caption className="sr-only">
+              Members, division roles, Runner assignments, and model access
+            </caption>
+            <thead className="border-b border-border bg-muted/25 text-xs text-muted-foreground">
               <tr>
-                <td colSpan={6} className="text-center py-12 text-muted-foreground">
-                  <div className="flex flex-col items-center justify-center gap-2">
-                    <UsersIcon className="size-8 text-muted-foreground/40" />
-                    <p className="text-sm font-medium text-muted-foreground">No members yet.</p>
-                  </div>
-                </td>
+                <th scope="col" className="px-4 py-3 text-left font-medium">
+                  Member
+                </th>
+                <th scope="col" className="px-4 py-3 text-left font-medium">
+                  Role &amp; division
+                </th>
+                <th scope="col" className="px-4 py-3 text-left font-medium">
+                  Runner
+                </th>
+                <th scope="col" className="px-4 py-3 text-left font-medium">
+                  Model access
+                </th>
+                <th scope="col" className="px-4 py-3 text-left font-medium whitespace-nowrap">
+                  Last sign-in
+                </th>
+                <th scope="col" className="px-4 py-3 text-right font-medium">
+                  Actions
+                </th>
               </tr>
-            ) : filteredUsers.length > 0 ? (
-              filteredUsers.map((u) => {
-                const exec = executionMap[u.id];
-                const assignedHost = hosts.find((h) => h.host_id === exec?.host_id);
-                const allowedH = exec?.allowed_harnesses || (exec?.harness ? [exec.harness] : []);
-                const hasAgy =
-                  allowedH.some((h) => h.includes("antigravity")) ||
-                  (exec?.allowed_models &&
-                    exec.allowed_models.some((m) => m.startsWith("gemini-")));
-                const hasCodex =
-                  allowedH.some((h) => h.includes("codex")) ||
-                  (exec?.allowed_models && exec.allowed_models.some((m) => m.startsWith("gpt-")));
-
-                const isSupervisorRole = u.organizations?.some(
-                  (o) => o.role === "supervisor" || o.role === "admin" || o.role === "lead",
-                );
-
-                const uInitials = u.id ? u.id.slice(0, 2).toUpperCase() : "U";
-
-                return (
-                  <tr key={u.id} className="hover:bg-muted/20 transition-colors">
-                    {/* User Identity */}
-                    <td className="px-5 py-3.5 align-middle">
-                      <div className="flex items-center gap-3">
-                        <div
-                          className={`flex size-8 shrink-0 items-center justify-center rounded-xl font-bold text-xs shadow-xs border ${
-                            u.is_admin
-                              ? "border-[#ffaa07]/40 bg-[#ffaa07]/15 text-[#ffaa07]"
-                              : isSupervisorRole
-                              ? "border-[#09747e]/40 bg-[#09747e]/15 text-cyan-400"
-                              : "border-border/80 bg-muted/50 text-muted-foreground"
-                          }`}
-                        >
-                          {uInitials}
-                        </div>
-                        <div className="min-w-0">
-                          <div className="flex items-center gap-1.5 flex-wrap">
-                            <button
-                              type="button"
-                              onClick={() => openMemberExecution(u)}
-                              className="font-mono text-xs font-semibold text-foreground hover:underline hover:text-[#ffaa07] text-left truncate max-w-[150px] cursor-pointer"
-                              title={u.id}
-                            >
-                              {u.id}
-                            </button>
-                            {u.id === meId && (
-                              <span className="inline-flex items-center rounded-md border border-[#ffaa07]/30 bg-[#ffaa07]/10 px-1.5 py-0.2 text-[10px] font-semibold text-[#ffaa07]">
-                                (you)
-                              </span>
-                            )}
-                            {!u.has_password && (
-                              <span className="inline-flex items-center rounded-md border border-border/60 bg-muted/40 px-1.5 py-0.2 text-[10px] text-muted-foreground">
-                                External
-                              </span>
-                            )}
-                          </div>
-                        </div>
-                      </div>
-                    </td>
-
-                    {/* Role & Division */}
-                    <td className="px-4 py-3.5 align-middle">
-                      <div className="flex flex-col gap-1 items-start">
-                        {u.is_admin ? (
-                          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-[#ffaa07]/10 text-[#ffaa07] border border-[#ffaa07]/30 shadow-xs">
-                            <ShieldCheckIcon className="size-3" />
-                            <span>Admin</span>
-                          </span>
-                        ) : u.organizations && u.organizations.length > 0 ? (
-                          u.organizations.map((org) => {
-                            const isSpv =
-                              org.role === "supervisor" ||
-                              org.role === "admin" ||
-                              org.role === "lead";
-                            return (
-                              <span
-                                key={org.id}
-                                className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-medium border ${
-                                  isSpv
-                                    ? "border-[#09747e]/40 text-cyan-400 bg-[#09747e]/15"
-                                    : "border-border/60 text-muted-foreground bg-muted/40"
-                                }`}
-                              >
-                                <span className="font-semibold text-foreground">{org.name}</span>
-                                <span className="text-[10px] opacity-75">
-                                  ({isSpv ? "Supervisor" : "Member"})
-                                </span>
-                              </span>
-                            );
-                          })
-                        ) : (
-                          <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-muted/40 text-muted-foreground border border-border/50">
-                            Member
-                          </span>
-                        )}
-                      </div>
-                    </td>
-
-                    {/* Runtime / Runner Column */}
-                    <td className="px-4 py-3.5 align-middle">
-                      {assignedHost ? (
-                        <div className="flex flex-col gap-1.5 items-start">
-                          <div className="flex items-center gap-1.5">
-                            <span
-                              className={`size-2 rounded-full shrink-0 ${
-                                assignedHost.status === "online"
-                                  ? "bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.5)]"
-                                  : "bg-zinc-400"
-                              }`}
-                            />
-                            <span
-                              className="font-mono text-xs font-medium text-foreground truncate max-w-[180px]"
-                              title={assignedHost.name}
-                            >
-                              {assignedHost.name}
-                            </span>
-                          </div>
-                          <div className="flex items-center gap-1 flex-wrap">
-                            {hasAgy && (
-                              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-medium bg-[#ffaa07]/10 text-[#ffaa07] border border-[#ffaa07]/25">
-                                <SparklesIcon className="size-2.5" /> Antigravity
-                              </span>
-                            )}
-                            {hasCodex && (
-                              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-medium bg-cyan-500/10 text-cyan-400 border border-cyan-500/25">
-                                <TerminalIcon className="size-2.5" /> Codex
-                              </span>
-                            )}
-                            {!hasAgy && !hasCodex && (
-                              <span className="text-[10px] text-muted-foreground font-mono">
-                                Default Harness
-                              </span>
-                            )}
-                          </div>
-                        </div>
-                      ) : (
-                        <span className="text-xs text-muted-foreground/60 italic flex items-center gap-1">
-                          <ServerIcon className="size-3 opacity-40" /> None assigned
-                        </span>
-                      )}
-                    </td>
-
-                    {/* Allowed Models Column */}
-                    <td className="px-4 py-3.5 align-middle">
-                      {exec?.allowed_models && exec.allowed_models.length > 0 ? (
-                        <div className="flex flex-wrap gap-1 max-w-[200px]">
-                          {exec.allowed_models.slice(0, 2).map((m) => (
-                            <span
-                              key={m}
-                              title={m}
-                              className="inline-block px-1.5 py-0.5 rounded bg-muted/70 text-foreground font-mono text-[10px] border border-border/50 truncate max-w-[110px]"
-                            >
-                              {m.includes("/") ? m.split("/")[1] : m}
-                            </span>
-                          ))}
-                          {exec.allowed_models.length > 2 && (
-                            <span
-                              className="inline-block px-1.5 py-0.5 rounded bg-muted/40 text-muted-foreground font-mono text-[10px] border border-border/40"
-                              title={exec.allowed_models.slice(2).join(", ")}
-                            >
-                              +{exec.allowed_models.length - 2} more
-                            </span>
-                          )}
-                        </div>
-                      ) : assignedHost ? (
-                        <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-medium text-emerald-400 bg-emerald-500/10 border border-emerald-500/25">
-                          All Models
-                        </span>
-                      ) : (
-                        <span className="text-xs text-muted-foreground/60 italic">—</span>
-                      )}
-                    </td>
-
-                    {/* Last Active */}
-                    <td className="px-4 py-3.5 align-middle whitespace-nowrap text-xs text-muted-foreground">
-                      {u.last_login_at ? (
-                        <span title={absoluteTime(u.last_login_at * 1000)}>
-                          {relativeTime(u.last_login_at * 1000)}
-                        </span>
-                      ) : (
-                        "Never"
-                      )}
-                    </td>
-
-                    {/* Actions */}
-                    <td className="px-5 py-3.5 align-middle text-right whitespace-nowrap">
-                      <div className="flex items-center justify-end gap-1.5">
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          className="h-7 text-xs px-2.5 font-medium border-border/80 hover:border-[#ffaa07]/50 hover:bg-[#ffaa07]/10 hover:text-[#ffaa07] transition-all shadow-xs"
-                          onClick={() => openMemberExecution(u)}
-                        >
-                          <SlidersHorizontalIcon className="mr-1.5 size-3.5 text-primary" />
-                          Execution
-                        </Button>
-
-                        {manageable && (
-                          <>
-                            {(!isSupervisor || !u.is_admin) && (
-                              <Button
-                                variant="outline"
-                                size="sm"
-                                className="h-7 text-xs px-2.5 border-border/80 hover:border-amber-500/40 hover:bg-amber-500/10 hover:text-amber-400 transition-all font-medium disabled:opacity-40"
-                                onClick={() => void onResetPassword(u.id)}
-                                disabled={!u.has_password || pendingAction}
-                                title="Reset user password"
-                              >
-                                <KeyRoundIcon className="mr-1 size-3.5" />
-                                Reset
-                              </Button>
-                            )}
-                            {(!isSupervisor || !u.is_admin) && (
-                              <Button
-                                variant="outline"
-                                size="sm"
-                                className="h-7 text-xs px-2.5 border-destructive/30 text-destructive hover:bg-destructive/10 hover:border-destructive/60 transition-all font-medium disabled:opacity-40"
-                                onClick={() => setDeletingUser(u)}
-                                disabled={u.id === meId || pendingAction}
-                                title="Remove member"
-                              >
-                                <Trash2Icon className="mr-1 size-3.5" />
-                                Remove
-                              </Button>
-                            )}
-                          </>
-                        )}
-                      </div>
-                    </td>
-                  </tr>
-                );
-              })
-            ) : (
-              <tr>
-                <td colSpan={6} className="text-center py-12 text-muted-foreground">
-                  <div className="flex flex-col items-center justify-center gap-2">
-                    <p className="text-sm font-medium text-muted-foreground">
-                      No members match your search or filter criteria.
+            </thead>
+            <tbody className="divide-y divide-border">
+              {users === null ? (
+                <tr>
+                  <td colSpan={6} className="px-4 py-12 text-center text-sm text-muted-foreground">
+                    Loading members…
+                  </td>
+                </tr>
+              ) : filteredUsers.length === 0 ? (
+                <tr>
+                  <td colSpan={6} className="px-4 py-14 text-center">
+                    <UsersIcon className="mx-auto mb-3 size-7 text-muted-foreground" />
+                    <p className="font-medium">
+                      {users.length === 0 ? "No members yet." : "No matching members"}
                     </p>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      className="text-xs h-7 text-[#ffaa07] hover:underline"
-                      onClick={() => {
-                        setSearchQuery("");
-                        setFilterDivision("all");
-                        setFilterRole("all");
-                      }}
-                    >
-                      Clear filters
-                    </Button>
-                  </div>
-                </td>
-              </tr>
-            )}
-          </tbody>
-        </table>
-      </div>
+                    <p className="mt-1 text-sm text-muted-foreground">
+                      {users.length === 0
+                        ? "Invite your first member to start collaborating."
+                        : "Try another name, division, or role."}
+                    </p>
+                    {(searchQuery || filterDivision !== "all" || filterRole !== "all") && (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        className="mt-4"
+                        onClick={() => {
+                          setSearchQuery("");
+                          setFilterDivision("all");
+                          setFilterRole("all");
+                        }}
+                      >
+                        Clear filters
+                      </Button>
+                    )}
+                  </td>
+                </tr>
+              ) : (
+                memberGroups.map((group) => (
+                  <Fragment key={group.id}>
+                    <tr className="border-y border-border bg-muted/30">
+                      <th colSpan={6} scope="rowgroup" className="p-0 text-left">
+                        <button
+                          type="button"
+                          aria-label={`Toggle ${group.label}`}
+                          aria-expanded={!collapsedGroups.has(group.id)}
+                          className="flex w-full items-center gap-2 px-4 py-3 text-sm font-medium hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                          onClick={() =>
+                            setCollapsedGroups((previous) => {
+                              const next = new Set(previous);
+                              if (next.has(group.id)) next.delete(group.id);
+                              else next.add(group.id);
+                              return next;
+                            })
+                          }
+                        >
+                          <ChevronDownIcon
+                            className={`size-4 text-muted-foreground transition-transform ${collapsedGroups.has(group.id) ? "-rotate-90" : ""}`}
+                          />
+                          <span
+                            className={`flex size-7 shrink-0 items-center justify-center rounded-md ${group.id === "administrators" ? "bg-primary/10 text-primary" : group.divisionId ? "bg-link/10 text-link" : "bg-muted text-muted-foreground"}`}
+                          >
+                            {group.id === "administrators" ? (
+                              <ShieldCheckIcon className="size-4" />
+                            ) : (
+                              <Building2Icon className="size-4" />
+                            )}
+                          </span>
+                          {group.label}
+                          <span className="ml-1 rounded-md border border-border px-1.5 text-xs font-normal text-muted-foreground tabular-nums">
+                            {group.roles.reduce((count, role) => count + role.members.length, 0)}
+                          </span>
+                        </button>
+                      </th>
+                    </tr>
+                    {!collapsedGroups.has(group.id) &&
+                      group.roles.map((roleGroup) => (
+                        <Fragment key={roleGroup.role}>
+                          {group.id !== "administrators" && (
+                            <tr className="bg-background/40">
+                              <th
+                                colSpan={6}
+                                scope="rowgroup"
+                                className="px-10 py-2 text-left text-xs font-medium text-muted-foreground"
+                              >
+                                <span className="inline-flex items-center gap-2">
+                                  {roleGroup.role === "supervisor" ? (
+                                    <ShieldCheckIcon className="size-3.5 text-primary" />
+                                  ) : (
+                                    <UsersIcon className="size-3.5 text-status-green" />
+                                  )}
+                                  {roleGroup.label}
+                                  <span className="ml-1 tabular-nums">
+                                    {roleGroup.members.length}
+                                  </span>
+                                </span>
+                              </th>
+                            </tr>
+                          )}
+                          {roleGroup.members.map((u) => {
+                            const exec = executionMap[u.id];
+                            const assignedHost = hosts.find(
+                              (host) => host.host_id === exec?.host_id,
+                            );
+                            const supervisor = roleGroup.role === "supervisor";
+                            const rowOrganizations = group.divisionId
+                              ? u.organizations?.filter((org) => org.id === group.divisionId)
+                              : u.organizations;
+                            const harnesses =
+                              exec?.allowed_harnesses || (exec?.harness ? [exec.harness] : []);
+                            return (
+                              <tr key={u.id} className="transition-colors hover:bg-muted/30">
+                                <td className="px-4 py-4">
+                                  <div className="flex items-center gap-3">
+                                    <div
+                                      aria-hidden="true"
+                                      className="flex size-9 shrink-0 items-center justify-center rounded-full border border-border bg-muted text-xs font-medium text-muted-foreground"
+                                    >
+                                      {u.id.slice(0, 2).toUpperCase()}
+                                    </div>
+                                    <div className="min-w-0">
+                                      <button
+                                        type="button"
+                                        onClick={() => void openMemberExecution(u)}
+                                        title={u.id}
+                                        className="block max-w-56 truncate rounded text-left font-medium text-foreground hover:text-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                                      >
+                                        {u.id}
+                                      </button>
+                                      <div className="mt-0.5 flex items-center gap-2 text-xs text-muted-foreground">
+                                        <span>{u.has_password ? "Local account" : "External"}</span>
+                                        {u.id === meId && <span>(you)</span>}
+                                      </div>
+                                    </div>
+                                  </div>
+                                </td>
+                                <td className="px-4 py-4 align-middle">
+                                  <div className="flex flex-col items-start gap-2 text-left">
+                                    <Badge
+                                      variant="secondary"
+                                      className="gap-1.5 rounded-md px-2 py-1 font-medium"
+                                    >
+                                      {u.is_admin || supervisor ? (
+                                        <ShieldCheckIcon className="size-3 text-primary" />
+                                      ) : (
+                                        <UsersIcon className="size-3 text-status-green" />
+                                      )}
+                                      {u.is_admin ? "Admin" : supervisor ? "Supervisor" : "Member"}
+                                    </Badge>
+                                    <div className="flex w-full flex-wrap justify-start gap-1.5">
+                                      {rowOrganizations?.length ? (
+                                        rowOrganizations.map((org) => (
+                                          <span
+                                            key={org.id}
+                                            className="max-w-full rounded-md border border-border bg-muted/30 px-2 py-1 text-xs text-foreground break-words"
+                                          >
+                                            {org.name}
+                                          </span>
+                                        ))
+                                      ) : (
+                                        <span className="px-2 text-xs text-muted-foreground">
+                                          Unassigned
+                                        </span>
+                                      )}
+                                    </div>
+                                  </div>
+                                </td>
+                                <td className="px-4 py-4">
+                                  {assignedHost ? (
+                                    <>
+                                      <span className="flex items-center gap-2">
+                                        <ServerIcon className="size-3.5 shrink-0 text-link" />
+                                        <span
+                                          className="min-w-0 truncate"
+                                          title={assignedHost.name}
+                                        >
+                                          {assignedHost.name}
+                                        </span>
+                                      </span>
+                                      <div className="mt-1.5 flex items-center gap-2 text-xs">
+                                        <span
+                                          className={`inline-flex shrink-0 items-center gap-1.5 ${assignedHost.status === "online" ? "text-emerald-700 dark:text-emerald-400" : "text-muted-foreground"}`}
+                                        >
+                                          <span
+                                            aria-hidden="true"
+                                            className={`size-1.5 rounded-full ${assignedHost.status === "online" ? "bg-emerald-500 shadow-[0_0_6px_rgba(16,185,129,0.45)]" : "bg-muted-foreground/50"}`}
+                                          />
+                                          {assignedHost.status === "online" ? "Online" : "Offline"}
+                                        </span>
+                                      </div>
+                                      {harnesses.length > 0 && (
+                                        <span
+                                          className="mt-1 block truncate text-xs text-muted-foreground"
+                                          title={harnesses
+                                            .map((h) => h.replace(/-native$/, ""))
+                                            .join(", ")}
+                                        >
+                                          {harnesses
+                                            .map((h) => h.replace(/-native$/, ""))
+                                            .join(", ")}
+                                        </span>
+                                      )}
+                                    </>
+                                  ) : (
+                                    <span className="text-xs text-muted-foreground">
+                                      No direct assignment
+                                    </span>
+                                  )}
+                                </td>
+                                <td className="px-4 py-4">
+                                  {!assignedHost ? (
+                                    <span className="text-xs text-muted-foreground">—</span>
+                                  ) : exec?.allowed_models == null ? (
+                                    <span className="text-xs">All models</span>
+                                  ) : exec.allowed_models.length === 0 ? (
+                                    <span className="text-xs text-muted-foreground">
+                                      No models allowed
+                                    </span>
+                                  ) : (
+                                    <div className="max-w-48">
+                                      <span
+                                        className="block truncate text-xs font-mono"
+                                        title={exec.allowed_models.join(", ")}
+                                      >
+                                        {exec.allowed_models[0]}
+                                      </span>
+                                      {exec.allowed_models.length > 1 && (
+                                        <span className="mt-1 block text-xs text-muted-foreground">
+                                          +{exec.allowed_models.length - 1} more
+                                        </span>
+                                      )}
+                                    </div>
+                                  )}
+                                </td>
+                                <td className="px-4 py-4 text-xs text-muted-foreground whitespace-nowrap">
+                                  {u.last_login_at ? (
+                                    <span title={absoluteTime(u.last_login_at * 1000)}>
+                                      {relativeTime(u.last_login_at * 1000)}
+                                    </span>
+                                  ) : (
+                                    "Never"
+                                  )}
+                                </td>
+                                <td className="px-4 py-4 text-right">
+                                  <div className="grid grid-cols-[88px_32px_32px] items-center justify-end gap-1">
+                                    <Button
+                                      variant="outline"
+                                      size="sm"
+                                      className="h-8 w-full justify-center gap-1.5 text-xs"
+                                      onClick={() => void openMemberExecution(u)}
+                                    >
+                                      <SlidersHorizontalIcon className="size-3.5 text-link" />{" "}
+                                      Access
+                                    </Button>
+                                    {manageable && (!isSupervisor || !u.is_admin) ? (
+                                      <>
+                                        <Button
+                                          variant="ghost"
+                                          size="icon"
+                                          className="size-8 text-muted-foreground"
+                                          aria-label={`Reset password for ${u.id}`}
+                                          title={
+                                            u.has_password
+                                              ? "Reset password"
+                                              : "External account — password managed by identity provider"
+                                          }
+                                          onClick={() => void onResetPassword(u.id)}
+                                          disabled={!u.has_password || pendingAction}
+                                          data-settings-row-action="resetPassword"
+                                        >
+                                          <KeyRoundIcon className="size-3.5" />
+                                        </Button>
+                                        <Button
+                                          variant="ghost"
+                                          size="icon"
+                                          className="size-8 text-muted-foreground hover:text-destructive"
+                                          aria-label={`Remove ${u.id}`}
+                                          title={
+                                            u.id === meId
+                                              ? "You cannot remove your own account"
+                                              : "Remove member"
+                                          }
+                                          onClick={() => setDeletingUser(u)}
+                                          disabled={u.id === meId || pendingAction}
+                                          data-settings-row-action="remove"
+                                        >
+                                          <Trash2Icon className="size-3.5" />
+                                        </Button>
+                                      </>
+                                    ) : (
+                                      <>
+                                        <span aria-hidden="true" />
+                                        <span aria-hidden="true" />
+                                      </>
+                                    )}
+                                  </div>
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </Fragment>
+                      ))}
+                  </Fragment>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+        <div className="border-t border-border px-4 py-3 text-xs text-muted-foreground">
+          Open a member to configure Runner and model access. Members in multiple divisions appear
+          in each division; totals count unique accounts.
+        </div>
+      </section>
 
       {/* ═══════════════════════════════════════════════════════════════════════
           MODAL 1: CREATE INVITE DIALOG
@@ -1494,9 +1614,9 @@ export function MembersPage() {
           if (!open) setInviteAsAdmin(false);
         }}
       >
-        <DialogContent className="max-w-md rounded-2xl border-border/80 bg-card/95 backdrop-blur-xl shadow-2xl">
-          <DialogHeader className="text-center sm:text-left">
-            <div className="mx-auto sm:mx-0 mb-3 flex size-11 items-center justify-center rounded-xl border border-[#ffaa07]/30 bg-[#ffaa07]/10 text-[#ffaa07] shadow-sm">
+        <DialogContent className="h-[min(640px,calc(100vh-4rem))] !flex flex-col !rounded-xl p-0 gap-0 overflow-hidden sm:max-w-lg">
+          <DialogHeader className="shrink-0 border-b border-border p-5">
+            <div className="mx-auto sm:mx-0 mb-3 flex size-11 items-center justify-center rounded-xl border border-primary/30 bg-primary/10 text-primary">
               <UserPlusIcon className="size-5.5" />
             </div>
             <DialogTitle className="text-lg font-bold">Invite member</DialogTitle>
@@ -1505,51 +1625,49 @@ export function MembersPage() {
             </DialogDescription>
           </DialogHeader>
 
-          <div className="space-y-4 pt-2">
+          <div className="min-h-0 flex-1 overflow-y-auto p-5 space-y-4">
             <p className="text-xs text-muted-foreground leading-relaxed">
-              Generate an invite link for a new member. The recipient will choose their own
-              username and password upon registration.
+              Generate an invite link for a new member. The recipient will choose their own username
+              and password upon registration.
             </p>
 
             {/* Division / Organization selector */}
             {organizations.length > 0 && (
               <div className="space-y-1.5">
                 <label htmlFor="invite_org" className="text-xs font-semibold text-foreground">
-                  Divisi / Organization:
+                  Division
                 </label>
-                <select
+                <MemberSelect
                   id="invite_org"
                   value={inviteOrgId}
-                  onChange={(e) => setInviteOrgId(e.target.value)}
-                  className="w-full h-9 rounded-lg border border-input bg-card/80 px-3 py-1 text-xs shadow-sm focus:outline-none focus:ring-1 focus:ring-[#ffaa07] text-foreground cursor-pointer"
-                >
-                  {meIsAdmin && <option value="">(None / General)</option>}
-                  {organizations.map((org) => (
-                    <option key={org.id} value={org.id}>
-                      {org.name}
-                    </option>
-                  ))}
-                </select>
+                  onValueChange={setInviteOrgId}
+                  className="w-full"
+                  options={[
+                    ...(meIsAdmin ? [{ value: "", label: "No division" }] : []),
+                    ...visibleOrganizations.map((org) => ({ value: org.id, label: org.name })),
+                  ]}
+                />
               </div>
             )}
 
             {/* Role selector */}
             <div className="space-y-1.5">
               <label htmlFor="invite_role" className="text-xs font-semibold text-foreground">
-                Role:
+                Role
               </label>
-              <select
+              <MemberSelect
                 id="invite_role"
                 value={inviteRole}
-                onChange={(e) => setInviteRole(e.target.value)}
+                onValueChange={setInviteRole}
                 disabled={!meIsAdmin}
-                className="w-full h-9 rounded-lg border border-input bg-card/80 px-3 py-1 text-xs shadow-sm focus:outline-none focus:ring-1 focus:ring-[#ffaa07] text-foreground disabled:opacity-60 cursor-pointer"
-              >
-                <option value="member">Member (Staff Divisi)</option>
-                {meIsAdmin && <option value="supervisor">Supervisor (Kepala Divisi)</option>}
-              </select>
+                className="w-full"
+                options={[
+                  { value: "member", label: "Member" },
+                  ...(meIsAdmin ? [{ value: "supervisor", label: "Supervisor" }] : []),
+                ]}
+              />
               {!meIsAdmin && (
-                <p className="text-[11px] text-muted-foreground">
+                <p className="text-xs text-muted-foreground">
                   Supervisors can only invite members to their assigned division.
                 </p>
               )}
@@ -1562,32 +1680,27 @@ export function MembersPage() {
                   id="is_admin"
                   checked={inviteAsAdmin}
                   onChange={(e) => setInviteAsAdmin(e.target.checked)}
-                  className="size-4 rounded border-input accent-[#ffaa07] cursor-pointer"
+                  className="size-4 rounded border-input accent-primary cursor-pointer"
                 />
                 <label htmlFor="is_admin" className="text-xs cursor-pointer select-none">
                   Grant Global Administrator privileges
                 </label>
               </div>
             )}
-
-            <DialogFooter className="pt-2 sm:justify-end gap-2">
-              <Button
-                type="button"
-                variant="outline"
-                onClick={() => setShowCreateInvite(false)}
-              >
-                Cancel
-              </Button>
-              <Button
-                type="button"
-                onClick={() => void onCreateInvite()}
-                disabled={pendingAction}
-                className="bg-gradient-to-r from-[#ffaa07] to-[#f59e0b] font-semibold text-[#061212] shadow-md shadow-[#ffaa07]/20 hover:from-[#ffb82e] hover:to-[#ffaa07] transition-all disabled:opacity-50"
-              >
-                {pendingAction ? "Creating…" : "Create invite"}
-              </Button>
-            </DialogFooter>
           </div>
+          <footer className="mt-auto flex shrink-0 justify-end gap-2 border-t border-border p-4">
+            <Button type="button" variant="outline" onClick={() => setShowCreateInvite(false)}>
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              onClick={() => void onCreateInvite()}
+              disabled={pendingAction}
+              className="font-medium"
+            >
+              {pendingAction ? "Creating…" : "Create invite"}
+            </Button>
+          </footer>
         </DialogContent>
       </Dialog>
 
@@ -1600,9 +1713,9 @@ export function MembersPage() {
           if (!open) setInviteResult(null);
         }}
       >
-        <DialogContent className="max-w-md rounded-2xl border-border/80 bg-card/95 backdrop-blur-xl shadow-2xl">
-          <DialogHeader className="text-center sm:text-left">
-            <div className="mx-auto sm:mx-0 mb-3 flex size-11 items-center justify-center rounded-xl border border-emerald-500/30 bg-emerald-500/10 text-emerald-400 shadow-sm">
+        <DialogContent className="h-[min(640px,calc(100vh-4rem))] !flex flex-col !rounded-xl p-0 gap-0 overflow-hidden sm:max-w-lg">
+          <DialogHeader className="shrink-0 border-b border-border p-5">
+            <div className="mx-auto sm:mx-0 mb-3 flex size-11 items-center justify-center rounded-xl border border-border bg-muted text-foreground">
               <CheckCircle2Icon className="size-5.5" />
             </div>
             <DialogTitle className="text-lg font-bold">Invite URL</DialogTitle>
@@ -1612,17 +1725,18 @@ export function MembersPage() {
             </DialogDescription>
           </DialogHeader>
 
-          <div className="space-y-3 pt-2">
+          <div className="min-h-0 flex-1 overflow-y-auto p-5 space-y-3">
             <Input
               readOnly
+              aria-label="Invite URL"
               value={rebaseUrl(inviteResult?.register_url || "")}
               className="font-mono text-xs bg-background/80 select-all"
             />
           </div>
 
-          <DialogFooter className="flex-col sm:flex-row gap-2 pt-2">
+          <footer className="mt-auto flex shrink-0 flex-col gap-2 border-t border-border p-4 sm:flex-row">
             <Button
-              className="w-full bg-gradient-to-r from-[#ffaa07] to-[#f59e0b] font-semibold text-[#061212] shadow-md shadow-[#ffaa07]/20 hover:from-[#ffb82e] hover:to-[#ffaa07]"
+              className="w-full font-medium"
               onClick={() => {
                 if (inviteResult) {
                   void navigator.clipboard.writeText(rebaseUrl(inviteResult.register_url));
@@ -1642,7 +1756,7 @@ export function MembersPage() {
             >
               Done
             </Button>
-          </DialogFooter>
+          </footer>
         </DialogContent>
       </Dialog>
 
@@ -1655,9 +1769,9 @@ export function MembersPage() {
           if (!open) setResetResult(null);
         }}
       >
-        <DialogContent className="max-w-md rounded-2xl border-border/80 bg-card/95 backdrop-blur-xl shadow-2xl">
-          <DialogHeader className="text-center sm:text-left">
-            <div className="mx-auto sm:mx-0 mb-3 flex size-11 items-center justify-center rounded-xl border border-amber-500/30 bg-amber-500/10 text-amber-400 shadow-sm">
+        <DialogContent className="h-[min(640px,calc(100vh-4rem))] !flex flex-col !rounded-xl p-0 gap-0 overflow-hidden sm:max-w-lg">
+          <DialogHeader className="shrink-0 border-b border-border p-5">
+            <div className="mx-auto sm:mx-0 mb-3 flex size-11 items-center justify-center rounded-xl border border-border bg-muted text-foreground">
               <KeyRoundIcon className="size-5.5" />
             </div>
             <DialogTitle className="text-lg font-bold">
@@ -1669,17 +1783,18 @@ export function MembersPage() {
             </DialogDescription>
           </DialogHeader>
 
-          <div className="space-y-3 pt-2">
+          <div className="min-h-0 flex-1 overflow-y-auto p-5 space-y-3">
             <Input
               readOnly
+              aria-label={`New password for ${resetResult?.id || "member"}`}
               value={resetResult?.new_password || ""}
               className="font-mono text-sm font-bold bg-background/80 select-all"
             />
           </div>
 
-          <DialogFooter className="flex-col sm:flex-row gap-2 pt-2">
+          <footer className="mt-auto flex shrink-0 flex-col gap-2 border-t border-border p-4 sm:flex-row">
             <Button
-              className="w-full bg-gradient-to-r from-[#ffaa07] to-[#f59e0b] font-semibold text-[#061212] shadow-md shadow-[#ffaa07]/20 hover:from-[#ffb82e] hover:to-[#ffaa07]"
+              className="w-full font-medium"
               onClick={() => {
                 if (resetResult) {
                   void navigator.clipboard.writeText(resetResult.new_password);
@@ -1699,7 +1814,7 @@ export function MembersPage() {
             >
               Done
             </Button>
-          </DialogFooter>
+          </footer>
         </DialogContent>
       </Dialog>
 
@@ -1707,21 +1822,19 @@ export function MembersPage() {
           MODAL 4: REMOVE USER CONFIRMATION DIALOG
           ═══════════════════════════════════════════════════════════════════════ */}
       <Dialog open={!!deletingUser} onOpenChange={() => setDeletingUser(null)}>
-        <DialogContent className="max-w-md rounded-2xl border-border/80 bg-card/95 backdrop-blur-xl shadow-2xl">
-          <DialogHeader className="text-center sm:text-left">
-            <div className="mx-auto sm:mx-0 mb-3 flex size-11 items-center justify-center rounded-xl border border-destructive/30 bg-destructive/10 text-destructive shadow-sm">
+        <DialogContent className="h-[min(640px,calc(100vh-4rem))] !flex flex-col !rounded-xl p-0 gap-0 overflow-hidden sm:max-w-lg">
+          <DialogHeader className="shrink-0 border-b border-border p-5">
+            <div className="mx-auto sm:mx-0 mb-3 flex size-11 items-center justify-center rounded-xl border border-destructive/30 bg-destructive/10 text-destructive">
               <Trash2Icon className="size-5.5" />
             </div>
-            <DialogTitle className="text-lg font-bold">
-              Remove {deletingUser?.id}?
-            </DialogTitle>
+            <DialogTitle className="text-lg font-bold">Remove {deletingUser?.id}?</DialogTitle>
             <DialogDescription className="text-xs text-muted-foreground leading-relaxed">
-              Are you sure you want to remove user <strong>{deletingUser?.id}</strong>? All
-              assigned permissions, runner mappings, and active sessions will be permanently
-              revoked. This action cannot be undone.
+              Are you sure you want to remove user <strong>{deletingUser?.id}</strong>? All assigned
+              permissions, runner mappings, and active sessions will be permanently revoked. This
+              action cannot be undone.
             </DialogDescription>
           </DialogHeader>
-          <DialogFooter className="pt-2 sm:justify-end gap-2">
+          <footer className="mt-auto flex shrink-0 justify-end gap-2 border-t border-border p-4">
             <Button variant="outline" onClick={() => setDeletingUser(null)}>
               Cancel
             </Button>
@@ -1730,11 +1843,11 @@ export function MembersPage() {
               variant="destructive"
               onClick={handleConfirmDelete}
               disabled={pendingAction}
-              className="font-semibold shadow-sm"
+              className="font-semibold"
             >
               {pendingAction ? "Removing…" : "Remove"}
             </Button>
-          </DialogFooter>
+          </footer>
         </DialogContent>
       </Dialog>
     </PageScroll>

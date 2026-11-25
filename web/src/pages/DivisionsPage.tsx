@@ -15,20 +15,24 @@ import {
   Trash2Icon,
   RefreshCwIcon,
   ShieldCheckIcon,
-  UserCheckIcon,
-  XIcon,
+  SearchIcon,
 } from "lucide-react";
 import { toast } from "sonner";
 import { PageScroll } from "@/components/PageScroll";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
-import { Card, CardContent } from "@/components/ui/card";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import {
   Dialog,
   DialogContent,
   DialogDescription,
-  DialogFooter,
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
@@ -59,6 +63,8 @@ export function DivisionsPage() {
   const [hosts, setHosts] = useState<HostItem[]>([]);
   const [allUsers, setAllUsers] = useState<AccountListEntry[]>([]);
   const [loading, setLoading] = useState(true);
+  const [search, setSearch] = useState("");
+  const [modelSearch, setModelSearch] = useState("");
   const [actionLoading, setActionLoading] = useState(false);
 
   // Create Division Modal
@@ -86,7 +92,7 @@ export function DivisionsPage() {
       const [orgs, hostList, usersList] = await Promise.all([
         fetchOrganizations(),
         fetchHostsList(),
-        listUsers(),
+        listUsers().catch(() => []),
       ]);
       setOrganizations(orgs);
       setHosts(hostList);
@@ -124,7 +130,9 @@ export function DivisionsPage() {
 
   // Handle Delete Organization
   const handleDeleteOrg = async (org: OrganizationItem) => {
-    if (!confirm(`Are you sure you want to delete division "${org.name}"? This cannot be undone.`)) {
+    if (
+      !confirm(`Are you sure you want to delete division "${org.name}"? This cannot be undone.`)
+    ) {
       return;
     }
     setActionLoading(true);
@@ -145,6 +153,8 @@ export function DivisionsPage() {
     setActionLoading(false);
     if (detail) {
       setSelectedOrgDetail(detail);
+      setNewMemberUsername("");
+      setNewMemberRole("member");
       setShowMembersModal(true);
     } else {
       toast.error("Failed to fetch division details");
@@ -214,6 +224,7 @@ export function DivisionsPage() {
   // Open Assign Runner Modal
   const openAssignRunner = async (org: OrganizationItem) => {
     setAssigningOrg(org);
+    setModelSearch("");
     const initialHost = hosts[0]?.host_id || "";
     setSelectedHostId(initialHost);
     setAllowAllModels(true);
@@ -253,7 +264,8 @@ export function DivisionsPage() {
 
   // Submit Assign Runner to Division
   const handleSaveRunnerAssignment = async () => {
-    if (!assigningOrg || !selectedHostId) return;
+    if (!assigningOrg || !selectedHostId || (!allowAllModels && selectedModels.length === 0))
+      return;
     setActionLoading(true);
     const modelsToAssign = allowAllModels ? null : selectedModels;
     const ok = await assignOrgToHost(selectedHostId, assigningOrg.id, modelsToAssign);
@@ -275,498 +287,684 @@ export function DivisionsPage() {
     setActionLoading(false);
     if (ok) {
       toast.success("Runner removed from division");
+      setAssigningOrg((org) =>
+        org && org.id === orgId
+          ? {
+              ...org,
+              assigned_hosts: org.assigned_hosts?.filter((id) => id !== hostId),
+              assigned_host_details: org.assigned_host_details?.filter(
+                (item) => item.host_id !== hostId,
+              ),
+            }
+          : org,
+      );
       void loadData();
     } else {
       toast.error("Failed to remove runner from division");
     }
   };
 
-  const allAvailableModels = Array.from(
-    new Set(hostHarnesses.flatMap((h) => h.models)),
+  const allAvailableModels = Array.from(new Set(hostHarnesses.flatMap((h) => h.models)));
+
+  const filteredOrganizations = organizations.filter((org) =>
+    `${org.name} ${org.description || ""} ${(org.supervisors || []).join(" ")}`
+      .toLowerCase()
+      .includes(search.trim().toLowerCase()),
   );
+  const availableMembers = allUsers.filter(
+    (user) => !selectedOrgDetail?.members.some((member) => member.user_id === user.id),
+  );
+  const modalClass =
+    "h-[min(640px,calc(100vh-4rem))] !flex flex-col !rounded-xl p-0 gap-0 overflow-hidden sm:max-w-2xl";
 
   return (
-    <PageScroll maxWidthClassName="max-w-4xl" contentClassName="px-4 md:px-8" extraBottom="2.5rem">
-      {/* Header */}
-      <div className="mb-6 flex items-center justify-between">
+    <PageScroll
+      maxWidthClassName="max-w-none"
+      clearHeader={false}
+      contentClassName="px-4 md:px-8 text-foreground"
+      extraBottom="2.5rem"
+    >
+      <header className="ui-header mb-6 flex flex-wrap items-start justify-between gap-4 border-b border-border pb-6">
         <div>
-          <h1 className="settings-page-title text-2xl font-medium">
-            {isAdmin ? "Divisions & Departments" : "My Division"}
-          </h1>
-          <p className="text-sm text-muted-foreground mt-1">
+          <p className="mb-2 text-xs text-muted-foreground">
+            {isAdmin ? "Administration / Organization" : "Division Management"}
+          </p>
+          <div className="flex items-center gap-3">
+            <h1 className="settings-page-title text-2xl font-semibold tracking-tight">
+              {isAdmin ? "Divisions" : "My Division"}
+            </h1>
+            <Badge variant="secondary" className="tabular-nums">
+              {loading && organizations.length === 0 ? "…" : organizations.length}
+            </Badge>
+          </div>
+          <p className="mt-2 max-w-xl text-sm text-muted-foreground">
             {isAdmin
-              ? "Create organizational divisions, designate supervisors, and allocate runner machines & allowed models."
-              : "Overview of your assigned division, allocated runner machines, and team members."}
+              ? "Organize members, designate supervisors, and manage division access to Runners and models."
+              : "View your division, its members, and assigned Runners."}
           </p>
         </div>
         <div className="flex items-center gap-2">
-          <Button variant="outline" size="sm" onClick={loadData} disabled={loading}>
-            <RefreshCwIcon className={`mr-2 h-4 w-4 ${loading ? "animate-spin" : ""}`} />
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={loading || actionLoading}
+            onClick={() => void loadData()}
+          >
+            <RefreshCwIcon className={`size-3.5 ${loading ? "animate-spin" : ""}`} />
             Refresh
           </Button>
           {isAdmin && (
-            <Button size="sm" onClick={() => setShowCreateOrg(true)}>
-              <PlusIcon className="mr-2 h-4 w-4" />
-              Create Division
+            <Button size="sm" disabled={actionLoading} onClick={() => setShowCreateOrg(true)}>
+              <PlusIcon className="size-3.5" />
+              Create division
             </Button>
           )}
         </div>
-      </div>
-
-      {/* Division List */}
-      {loading ? (
-        <div className="p-8 text-center text-muted-foreground text-sm">
-          Loading divisions...
+      </header>
+      <dl className="mb-6 grid grid-cols-3 divide-x divide-border rounded-lg border border-border bg-card text-card-foreground">
+        {[
+          { label: "Divisions", value: organizations.length },
+          {
+            label: "Supervisors",
+            value: new Set(organizations.flatMap((org) => org.supervisors || [])).size,
+          },
+          {
+            label: "Assigned Runners",
+            value: new Set(organizations.flatMap((org) => org.assigned_hosts || [])).size,
+          },
+        ].map((item) => (
+          <div key={item.label} className="px-4 py-3">
+            <dt className="text-xs text-muted-foreground">{item.label}</dt>
+            <dd className="mt-1 text-xl font-semibold tabular-nums">
+              {loading && organizations.length === 0 ? "—" : item.value}
+            </dd>
+          </div>
+        ))}
+      </dl>
+      <section
+        className="ui-card overflow-hidden rounded-xl border border-border bg-card text-card-foreground"
+        aria-label="Division directory"
+      >
+        <div className="flex items-center gap-3 border-b border-border p-3">
+          <div className="relative min-w-0 flex-1 sm:max-w-sm">
+            <SearchIcon className="pointer-events-none absolute left-3 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
+            <Input
+              aria-label="Search divisions"
+              placeholder="Search divisions or supervisors…"
+              value={search}
+              onChange={(event) => setSearch(event.target.value)}
+              className="h-8 pl-9"
+            />
+          </div>
+          <span
+            className="ml-auto px-1 text-xs text-muted-foreground tabular-nums"
+            aria-live="polite"
+          >
+            {filteredOrganizations.length} of {organizations.length}
+          </span>
         </div>
-      ) : organizations.length === 0 ? (
-        <div className="p-8 text-center text-muted-foreground border rounded-lg bg-card">
-          <Building2Icon className="mx-auto h-8 w-8 mb-2 opacity-50" />
-          <p className="font-medium text-sm">No divisions found</p>
-          <p className="text-xs text-muted-foreground mt-1">
-            {isAdmin
-              ? "Create a division to organize team members and delegate runner access."
-              : "You are not currently assigned to any division."}
-          </p>
-        </div>
-      ) : (
-        <div className="space-y-4">
-          {organizations.map((org) => {
-            const assignedHostIds = org.assigned_hosts || [];
-            const supervisors = org.supervisors || [];
-
-            return (
-              <Card key={org.id} className="border shadow-sm">
-                <CardContent className="p-5 space-y-4">
-                  {/* Top Bar: Name, Badges & Actions */}
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b pb-3">
-                    <div className="flex items-center gap-2.5">
-                      <div className="h-9 w-9 rounded-md bg-primary/10 flex items-center justify-center text-primary font-semibold">
-                        <Building2Icon className="h-5 w-5" />
-                      </div>
-                      <div>
-                        <div className="flex items-center gap-2">
-                          <h2 className="font-semibold text-base">{org.name}</h2>
-                          <Badge variant="secondary" className="text-xs">
-                            {org.member_count} {org.member_count === 1 ? "member" : "members"}
-                          </Badge>
-                        </div>
-                        {org.description && (
-                          <p className="text-xs text-muted-foreground mt-0.5">{org.description}</p>
-                        )}
-                      </div>
-                    </div>
-
-                    <div className="flex items-center gap-2 self-end sm:self-center">
+        <div className="overflow-x-auto" aria-busy={loading}>
+          <table className="w-full min-w-[920px] table-fixed text-sm">
+            <caption className="sr-only">
+              Divisions, members, supervisors, and Runner assignments
+            </caption>
+            <colgroup>
+              <col className="w-[25%]" />
+              <col className="w-24" />
+              <col className="w-[20%]" />
+              <col />
+              <col className={isAdmin ? "w-[272px]" : "w-28"} />
+            </colgroup>
+            <thead className="border-b border-border bg-muted/25 text-xs text-muted-foreground">
+              <tr>
+                {["Division", "Members", "Supervisors", "Runners", "Actions"].map((label) => (
+                  <th
+                    key={label}
+                    scope="col"
+                    className={`px-4 py-3 font-medium ${label === "Actions" ? "text-right" : "text-left"}`}
+                  >
+                    {label}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-border">
+              {loading && organizations.length === 0 ? (
+                <tr>
+                  <td colSpan={5} className="p-12 text-center text-muted-foreground">
+                    Loading divisions…
+                  </td>
+                </tr>
+              ) : filteredOrganizations.length === 0 ? (
+                <tr>
+                  <td colSpan={5} className="p-12 text-center">
+                    <Building2Icon className="mx-auto mb-3 size-7 text-muted-foreground" />
+                    <p className="font-medium">
+                      {organizations.length === 0 ? "No divisions found" : "No matching divisions"}
+                    </p>
+                    <p className="mt-1 text-sm text-muted-foreground">
+                      {organizations.length === 0
+                        ? isAdmin
+                          ? "Create a division to organize your team and Runner access."
+                          : "You are not assigned to a division."
+                        : "Try another division name or supervisor."}
+                    </p>
+                    {search && (
                       <Button
                         variant="outline"
                         size="sm"
-                        className="text-xs h-8"
-                        onClick={() => openManageMembers(org)}
+                        className="mt-4"
+                        onClick={() => setSearch("")}
                       >
-                        <UsersIcon className="mr-1.5 h-3.5 w-3.5" />
-                        {isAdmin ? "Manage Members & Supervisors" : "View Members"}
+                        Clear search
                       </Button>
-                      {isAdmin && (
-                        <>
-                          <Button
-                            variant="outline"
-                            size="sm"
-                            className="text-xs h-8"
-                            onClick={() => openAssignRunner(org)}
-                          >
-                            <ServerIcon className="mr-1.5 h-3.5 w-3.5 text-primary" />
-                            Allocate Runner
-                          </Button>
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            className="h-8 px-2 text-destructive hover:bg-destructive/10"
-                            onClick={() => handleDeleteOrg(org)}
-                            title="Delete Division"
-                          >
-                            <Trash2Icon className="h-4 w-4" />
-                          </Button>
-                        </>
-                      )}
-                    </div>
-                  </div>
-
-                  {/* Middle: Supervisors & Allocated Runners */}
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-sm">
-                    {/* Supervisors Box */}
-                    <div className="rounded-md border p-3 bg-muted/20 space-y-2">
-                      <div className="flex items-center justify-between text-xs font-medium text-muted-foreground">
-                        <span className="flex items-center gap-1.5">
-                          <ShieldCheckIcon className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
-                          Division Supervisors
+                    )}
+                  </td>
+                </tr>
+              ) : (
+                filteredOrganizations.map((org) => (
+                  <tr key={org.id} className="hover:bg-muted/30">
+                    <td className="px-4 py-4">
+                      <button
+                        type="button"
+                        className="flex max-w-full items-center gap-2 rounded text-left font-medium hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                        disabled={actionLoading}
+                        onClick={() => void openManageMembers(org)}
+                      >
+                        <span className="flex size-7 shrink-0 items-center justify-center rounded-md bg-link/10 text-link">
+                          <Building2Icon className="size-4" />
                         </span>
-                        <span>{supervisors.length} assigned</span>
-                      </div>
-                      {supervisors.length === 0 ? (
-                        <p className="text-xs text-muted-foreground italic">
-                          No supervisor designated yet. Use Manage Members to promote a supervisor.
+                        <span className="truncate">{org.name}</span>
+                      </button>
+                      {org.description && (
+                        <p
+                          className="mt-1.5 truncate text-xs text-muted-foreground"
+                          title={org.description}
+                        >
+                          {org.description}
                         </p>
-                      ) : (
-                        <div className="flex flex-wrap gap-1.5 pt-1">
-                          {supervisors.map((spv) => (
-                            <Badge
-                              key={spv}
-                              variant="outline"
-                              className="bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-800 text-xs py-0.5"
-                            >
-                              <UserCheckIcon className="mr-1 h-3 w-3" />
-                              {spv}
-                            </Badge>
-                          ))}
-                        </div>
                       )}
-                    </div>
-
-                    {/* Allocated Runners Box */}
-                    <div className="rounded-md border p-3 bg-muted/20 space-y-2">
-                      <div className="flex items-center justify-between text-xs font-medium text-muted-foreground">
-                        <span className="flex items-center gap-1.5">
-                          <ServerIcon className="h-4 w-4 text-primary" />
-                          Allocated Runners & Hardware
-                        </span>
-                        <span>{assignedHostIds.length} allocated</span>
+                    </td>
+                    <td className="px-4 py-4 text-xs tabular-nums">{org.member_count}</td>
+                    <td className="px-4 py-4">
+                      <div className="space-y-1.5">
+                        {org.supervisors?.length ? (
+                          org.supervisors.map((supervisor) => (
+                            <span key={supervisor} className="flex items-center gap-1.5 text-xs">
+                              <ShieldCheckIcon className="size-3.5 shrink-0 text-primary" />
+                              <span className="truncate" title={supervisor}>
+                                {supervisor}
+                              </span>
+                            </span>
+                          ))
+                        ) : (
+                          <span className="text-xs text-muted-foreground">Unassigned</span>
+                        )}
                       </div>
-                      {assignedHostIds.length === 0 ? (
-                        <p className="text-xs text-muted-foreground italic">
-                          No runner allocated to this division yet.
-                        </p>
-                      ) : (
-                        <div className="space-y-1.5 pt-1">
-                          {assignedHostIds.map((hid) => {
-                            const runnerHost = hosts.find((h) => h.host_id === hid);
-                            const runnerName = runnerHost?.name || hid;
-                            const isOnline = runnerHost?.status === "online";
+                    </td>
+                    <td className="px-4 py-4">
+                      <div className="space-y-2">
+                        {org.assigned_hosts?.length ? (
+                          org.assigned_hosts.map((id) => {
+                            const runner = hosts.find((host) => host.host_id === id);
                             return (
-                              <div
-                                key={hid}
-                                className="flex items-center justify-between bg-background px-2.5 py-1.5 rounded border text-xs"
-                              >
-                                <div className="flex items-center gap-2">
-                                  <span
-                                    className={`h-2 w-2 rounded-full ${
-                                      isOnline ? "bg-emerald-500" : "bg-muted-foreground"
-                                    }`}
-                                  />
-                                  <span className="font-medium">{runnerName}</span>
-                                </div>
-                                {isAdmin && (
-                                  <Button
-                                    variant="ghost"
-                                    size="sm"
-                                    className="h-6 w-6 p-0 text-muted-foreground hover:text-destructive"
-                                    onClick={() => handleUnassignRunner(org.id, hid)}
-                                    title="Unassign Runner"
-                                  >
-                                    <XIcon className="h-3.5 w-3.5" />
-                                  </Button>
-                                )}
+                              <div key={id} className="flex items-center gap-2 text-xs">
+                                <span
+                                  aria-hidden="true"
+                                  className={`size-1.5 shrink-0 rounded-full ${runner?.status === "online" ? "bg-emerald-500 shadow-[0_0_6px_rgba(16,185,129,0.45)]" : "bg-muted-foreground/50"}`}
+                                />
+                                <span
+                                  className="truncate"
+                                  title={`${runner?.name || id} · ${runner ? (runner.status === "online" ? "Online" : "Offline") : "Status unavailable"}`}
+                                >
+                                  {runner?.name || id}
+                                </span>
+                                <span className="shrink-0 text-muted-foreground">
+                                  {runner
+                                    ? runner.status === "online"
+                                      ? "Online"
+                                      : "Offline"
+                                    : "Unknown"}
+                                </span>
                               </div>
                             );
-                          })}
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                </CardContent>
-              </Card>
-            );
-          })}
-        </div>
-      )}
-
-      {/* ── CREATE DIVISION MODAL ───────────────────────────────────── */}
-      <Dialog open={showCreateOrg} onOpenChange={setShowCreateOrg}>
-        <DialogContent className="sm:max-w-md">
-          <DialogHeader>
-            <DialogTitle>Create Division</DialogTitle>
-            <DialogDescription>
-              Add a new organizational division to structure team members, supervisors, and runners.
-            </DialogDescription>
-          </DialogHeader>
-          <div className="space-y-4 py-2">
-            <div className="space-y-1">
-              <label className="text-xs font-medium">Division Name</label>
-              <Input
-                placeholder="e.g. Engineering, AI Research, Marketing"
-                value={newOrgName}
-                onChange={(e) => setNewOrgName(e.target.value)}
-              />
-            </div>
-            <div className="space-y-1">
-              <label className="text-xs font-medium">Description (Optional)</label>
-              <Input
-                placeholder="Brief purpose of this division"
-                value={newOrgDesc}
-                onChange={(e) => setNewOrgDesc(e.target.value)}
-              />
-            </div>
-          </div>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setShowCreateOrg(false)}>
-              Cancel
-            </Button>
-            <Button onClick={handleCreateOrg} disabled={actionLoading || !newOrgName.trim()}>
-              {actionLoading ? "Creating..." : "Create Division"}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-
-      {/* ── MANAGE MEMBERS & SUPERVISOR MODAL ────────────────────────── */}
-      <Dialog open={showMembersModal} onOpenChange={setShowMembersModal}>
-        <DialogContent className="sm:max-w-2xl max-h-[80vh] flex flex-col">
-          <DialogHeader>
-            <DialogTitle className="flex items-center gap-2">
-              <Building2Icon className="h-5 w-5 text-primary" />
-              Members of {selectedOrgDetail?.name}
-            </DialogTitle>
-            <DialogDescription>
-              {isAdmin
-                ? "Manage division members and designate supervisors responsible for this division."
-                : "List of team members in your division."}
-            </DialogDescription>
-          </DialogHeader>
-
-          {/* Add member form (Admin or Supervisor) */}
-          {(() => {
-            const existingMemberIds = new Set(selectedOrgDetail?.members.map((m) => m.user_id) || []);
-            const availableUsersToAdd = allUsers.filter((u) => !existingMemberIds.has(u.id));
-            return (
-              <div className="border-y py-3 my-2 bg-muted/10 px-1 rounded flex flex-col sm:flex-row items-center gap-2">
-                <div className="flex-1 w-full sm:w-auto">
-                  <select
-                    value={newMemberUsername}
-                    onChange={(e) => setNewMemberUsername(e.target.value)}
-                    className="w-full h-8 rounded-md border border-input bg-background px-2.5 text-xs focus:outline-none focus:ring-1 focus:ring-primary cursor-pointer"
-                  >
-                    <option value="">
-                      {availableUsersToAdd.length === 0
-                        ? "-- All registered users are already in this division --"
-                        : "-- Select Member to Add --"}
-                    </option>
-                    {availableUsersToAdd.map((u) => {
-                      const divInfo =
-                        u.organizations && u.organizations.length > 0
-                          ? u.organizations.map((o) => o.name).join(", ")
-                          : "No division";
-                      return (
-                        <option key={u.id} value={u.id}>
-                          {u.id} {isAdmin ? `(${divInfo})` : ""}
-                        </option>
-                      );
-                    })}
-                  </select>
-                </div>
-                {isAdmin && (
-                  <select
-                    value={newMemberRole}
-                    onChange={(e) => setNewMemberRole(e.target.value)}
-                    className="h-8 rounded-md border bg-background px-2 text-xs"
-                  >
-                    <option value="member">Role: Member</option>
-                    <option value="supervisor">Role: Supervisor</option>
-                  </select>
-                )}
-                <Button
-                  size="sm"
-                  className="h-8 text-xs whitespace-nowrap w-full sm:w-auto"
-                  onClick={handleAddMember}
-                  disabled={actionLoading || !newMemberUsername.trim()}
-                >
-                  <PlusIcon className="mr-1.5 h-3.5 w-3.5" />
-                  Add Member
-                </Button>
-              </div>
-            );
-          })()}
-
-          {/* Members list */}
-          <div className="flex-1 overflow-y-auto space-y-2 py-1 pr-1">
-            {selectedOrgDetail?.members.length === 0 ? (
-              <p className="text-center text-xs text-muted-foreground py-6">
-                No members in this division yet.
-              </p>
-            ) : (
-              selectedOrgDetail?.members.map((m) => {
-                const isSpv = m.role === "supervisor";
-                return (
-                  <div
-                    key={m.user_id}
-                    className="flex items-center justify-between p-2.5 rounded border bg-card text-xs hover:bg-muted/10"
-                  >
-                    <div className="flex items-center gap-2.5">
-                      <div className="h-7 w-7 rounded-full bg-muted flex items-center justify-center font-medium uppercase text-muted-foreground">
-                        {m.user_id.slice(0, 2)}
+                          })
+                        ) : (
+                          <span className="text-xs text-muted-foreground">No Runners assigned</span>
+                        )}
                       </div>
-                      <div>
-                        <span className="font-semibold text-sm">{m.user_id}</span>
-                        <div className="flex items-center gap-1.5 mt-0.5">
-                          <Badge
-                            variant={isSpv ? "default" : "secondary"}
-                            className="text-[10px] py-0 px-1.5"
-                          >
-                            {isSpv ? "Supervisor" : "Member"}
-                          </Badge>
-                        </div>
+                    </td>
+                    <td className="px-4 py-4 text-right">
+                      <div className="flex items-center justify-end gap-1">
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          className="h-8 w-24 justify-center"
+                          aria-label={`Manage members of ${org.name}`}
+                          disabled={actionLoading}
+                          onClick={() => void openManageMembers(org)}
+                        >
+                          <UsersIcon className="size-3.5 text-status-green" />
+                          Members
+                        </Button>
+                        {isAdmin && (
+                          <>
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              className="h-8 w-24 justify-center"
+                              aria-label={`Manage Runners for ${org.name}`}
+                              disabled={actionLoading}
+                              onClick={() => void openAssignRunner(org)}
+                            >
+                              <ServerIcon className="size-3.5 text-link" />
+                              Runners
+                            </Button>
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              className="size-8 text-muted-foreground hover:text-destructive"
+                              aria-label={`Delete division ${org.name}`}
+                              disabled={actionLoading}
+                              onClick={() => void handleDeleteOrg(org)}
+                            >
+                              <Trash2Icon className="size-3.5" />
+                            </Button>
+                          </>
+                        )}
                       </div>
-                    </div>
-
-                    <div className="flex items-center gap-2">
-                      {isAdmin && (
-                        <>
-                          <Button
-                            variant="outline"
-                            size="sm"
-                            className="h-7 text-xs px-2"
-                            onClick={() => handleToggleSupervisor(m.user_id, m.role)}
-                            disabled={actionLoading}
-                            title={isSpv ? "Demote to Member" : "Promote to Supervisor"}
-                          >
-                            <ShieldCheckIcon className="mr-1 h-3.5 w-3.5 text-primary" />
-                            {isSpv ? "Demote" : "Make Supervisor"}
-                          </Button>
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            className="h-7 px-2 text-destructive hover:bg-destructive/10"
-                            onClick={() => handleRemoveMember(m.user_id)}
-                            disabled={actionLoading}
-                            title="Remove from Division"
-                          >
-                            <Trash2Icon className="h-3.5 w-3.5" />
-                          </Button>
-                        </>
-                      )}
-                    </div>
-                  </div>
-                );
-              })
-            )}
-          </div>
-
-          <DialogFooter className="mt-2 pt-2 border-t">
-            <Button variant="outline" size="sm" onClick={() => setShowMembersModal(false)}>
-              Close
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-
-      {/* ── ALLOCATE RUNNER & MODELS MODAL (ADMIN ONLY) ─────────────── */}
-      <Dialog open={showAssignRunnerModal} onOpenChange={setShowAssignRunnerModal}>
-        <DialogContent className="sm:max-w-2xl max-h-[85vh] flex flex-col">
-          <DialogHeader>
-            <DialogTitle className="flex items-center gap-2">
-              <ServerIcon className="h-5 w-5 text-primary" />
-              Allocate Runner to {assigningOrg?.name}
-            </DialogTitle>
-            <DialogDescription>
-              Assign compute runner hardware and select the allowed model descendants for this division.
-            </DialogDescription>
-          </DialogHeader>
-
-          <div className="space-y-4 py-2 flex-1 overflow-y-auto pr-1">
-            {/* Select Host Runner */}
-            <div className="space-y-1">
-              <label className="text-xs font-semibold">Select Runner Machine</label>
-              <select
-                value={selectedHostId}
-                onChange={(e) => void handleAssignHostChange(e.target.value)}
-                className="w-full h-9 rounded-md border bg-background px-3 text-xs"
-              >
-                {hosts.map((h) => (
-                  <option key={h.host_id} value={h.host_id}>
-                    {h.name} ({h.status}) - {h.host_id.slice(0, 8)}...
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            {/* Model Allocation Mode */}
-            <div className="space-y-2 pt-2 border-t">
-              <label className="text-xs font-semibold flex items-center justify-between">
-                <span>Model Permission Policy</span>
-                <span className="text-[11px] text-muted-foreground font-normal">
-                  Supervisor can only delegate these models
-                </span>
-              </label>
-
-              <div className="flex gap-4 text-xs">
-                <label className="flex items-center gap-1.5 cursor-pointer">
-                  <input
-                    type="radio"
-                    name="modelMode"
-                    checked={allowAllModels}
-                    onChange={() => setAllowAllModels(true)}
-                  />
-                  <span>Allow All Models on this Runner</span>
-                </label>
-                <label className="flex items-center gap-1.5 cursor-pointer">
-                  <input
-                    type="radio"
-                    name="modelMode"
-                    checked={!allowAllModels}
-                    onChange={() => setAllowAllModels(false)}
-                  />
-                  <span>Restrict to Selected Models</span>
-                </label>
-              </div>
-
-              {!allowAllModels && (
-                <div className="space-y-2 pt-2">
-                  <div className="text-[11px] text-muted-foreground">
-                    Check the models that Supervisor and members of this division are permitted to use:
-                  </div>
-                  {allAvailableModels.length === 0 ? (
-                    <p className="text-xs text-muted-foreground italic">
-                      No models detected on this runner.
-                    </p>
-                  ) : (
-                    <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2 border rounded-md p-2.5 max-h-60 overflow-y-auto bg-muted/10">
-                      {allAvailableModels.map((model) => {
-                        const checked = selectedModels.includes(model);
-                        return (
-                          <label
-                            key={model}
-                            className={`flex items-center gap-2 p-1.5 rounded cursor-pointer text-xs border ${
-                              checked
-                                ? "bg-primary/5 border-primary/40 font-medium"
-                                : "bg-background border-border text-muted-foreground"
-                            }`}
-                          >
-                            <input
-                              type="checkbox"
-                              checked={checked}
-                              onChange={() => toggleModel(model)}
-                              className="rounded border"
-                            />
-                            <span className="truncate">{model}</span>
-                          </label>
-                        );
-                      })}
-                    </div>
-                  )}
-                </div>
+                    </td>
+                  </tr>
+                ))
               )}
+            </tbody>
+          </table>
+        </div>
+        <div className="border-t border-border px-4 py-3 text-xs text-muted-foreground">
+          {isAdmin
+            ? "Manage membership and Runner access separately for each division."
+            : "Your division determines the Runners and models available to your team."}
+        </div>
+      </section>
+
+      <Dialog
+        open={showCreateOrg}
+        onOpenChange={(open) => {
+          if (!actionLoading) setShowCreateOrg(open);
+        }}
+      >
+        <DialogContent className={modalClass}>
+          <DialogHeader className="shrink-0 border-b border-border p-5">
+            <DialogTitle>Create division</DialogTitle>
+            <DialogDescription>
+              Group members under a shared organizational division.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="min-h-0 flex-1 space-y-5 overflow-y-auto p-5">
+            <div className="ui-field space-y-2">
+              <label htmlFor="division-name" className="text-sm font-medium">
+                Division name
+              </label>
+              <Input
+                id="division-name"
+                placeholder="e.g. Engineering"
+                value={newOrgName}
+                disabled={actionLoading}
+                onChange={(event) => setNewOrgName(event.target.value)}
+              />
+            </div>
+            <div className="ui-field space-y-2">
+              <label htmlFor="division-description" className="text-sm font-medium">
+                Description <span className="font-normal text-muted-foreground">(optional)</span>
+              </label>
+              <Input
+                id="division-description"
+                placeholder="What this division is responsible for"
+                value={newOrgDesc}
+                disabled={actionLoading}
+                onChange={(event) => setNewOrgDesc(event.target.value)}
+              />
             </div>
           </div>
-
-          <DialogFooter className="pt-2 border-t">
-            <Button variant="outline" onClick={() => setShowAssignRunnerModal(false)}>
+          <footer className="flex shrink-0 justify-end gap-2 border-t border-border p-4">
+            <Button
+              variant="outline"
+              disabled={actionLoading}
+              onClick={() => setShowCreateOrg(false)}
+            >
               Cancel
             </Button>
             <Button
-              onClick={handleSaveRunnerAssignment}
-              disabled={actionLoading || !selectedHostId}
+              onClick={() => void handleCreateOrg()}
+              disabled={actionLoading || !newOrgName.trim()}
             >
-              {actionLoading ? "Allocating..." : "Confirm Allocation"}
+              {actionLoading ? "Creating…" : "Create division"}
             </Button>
-          </DialogFooter>
+          </footer>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog
+        open={showMembersModal}
+        onOpenChange={(open) => {
+          if (!actionLoading) setShowMembersModal(open);
+        }}
+      >
+        <DialogContent className={modalClass}>
+          <DialogHeader className="shrink-0 border-b border-border p-5">
+            <DialogTitle>Members of {selectedOrgDetail?.name}</DialogTitle>
+            <DialogDescription>
+              {isAdmin
+                ? "Manage division membership and designate supervisors."
+                : "View division members and add people to your team."}
+            </DialogDescription>
+          </DialogHeader>
+          <div className="min-h-0 flex-1 space-y-5 overflow-y-auto p-5">
+            <section aria-label="Add division member" className="space-y-3">
+              <h2 className="text-sm font-semibold">Add member</h2>
+              {availableMembers.length > 0 ? (
+                <div className="flex flex-wrap items-end gap-2">
+                  <div className="min-w-40 flex-1">
+                    <label htmlFor="division-new-member" className="mb-2 block text-xs font-medium">
+                      Member
+                    </label>
+                    <Select
+                      value={newMemberUsername}
+                      onValueChange={setNewMemberUsername}
+                      disabled={actionLoading}
+                    >
+                      <SelectTrigger id="division-new-member" className="w-full">
+                        <SelectValue placeholder="Choose a member" />
+                      </SelectTrigger>
+                      <SelectContent position="popper" align="start">
+                        {availableMembers.map((user) => (
+                          <SelectItem key={user.id} value={user.id}>
+                            {user.id}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  {isAdmin && (
+                    <div className="w-36">
+                      <label htmlFor="division-new-role" className="mb-2 block text-xs font-medium">
+                        Role
+                      </label>
+                      <Select
+                        value={newMemberRole}
+                        onValueChange={setNewMemberRole}
+                        disabled={actionLoading}
+                      >
+                        <SelectTrigger id="division-new-role" className="w-full">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent position="popper" align="start">
+                          <SelectItem value="member">Member</SelectItem>
+                          <SelectItem value="supervisor">Supervisor</SelectItem>
+                        </SelectContent>
+                      </Select>
+                    </div>
+                  )}
+                  <Button
+                    size="sm"
+                    className="h-8"
+                    disabled={actionLoading || !newMemberUsername}
+                    onClick={() => void handleAddMember()}
+                  >
+                    Add member
+                  </Button>
+                </div>
+              ) : (
+                <p className="text-xs text-muted-foreground">No additional members available.</p>
+              )}
+            </section>
+            <section className="border-t border-border pt-5" aria-label="Division members">
+              <div className="mb-3 flex items-center gap-2">
+                <h2 className="text-sm font-semibold">Members</h2>
+                <Badge variant="secondary">{selectedOrgDetail?.members.length || 0}</Badge>
+              </div>
+              <div className="divide-y divide-border rounded-lg border border-border">
+                {selectedOrgDetail?.members.length === 0 ? (
+                  <p className="p-5 text-sm text-muted-foreground">
+                    No members in this division yet.
+                  </p>
+                ) : (
+                  selectedOrgDetail?.members.map((member) => (
+                    <div
+                      key={member.user_id}
+                      className="flex flex-wrap items-center justify-between gap-3 p-3"
+                    >
+                      <div className="flex min-w-0 items-center gap-3">
+                        <div
+                          aria-hidden="true"
+                          className="flex size-8 shrink-0 items-center justify-center rounded-full border border-border bg-muted text-xs text-muted-foreground"
+                        >
+                          {member.user_id.slice(0, 2).toUpperCase()}
+                        </div>
+                        <div className="min-w-0">
+                          <p className="break-words text-sm font-medium">{member.user_id}</p>
+                          <p className="mt-1 text-xs text-muted-foreground">
+                            {member.role === "supervisor" ? "Supervisor" : "Member"}
+                          </p>
+                        </div>
+                      </div>
+                      {isAdmin && (
+                        <div className="flex items-center gap-1">
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            disabled={actionLoading}
+                            onClick={() => void handleToggleSupervisor(member.user_id, member.role)}
+                            aria-label={`${member.role === "supervisor" ? "Demote" : "Promote"} ${member.user_id}`}
+                          >
+                            {member.role === "supervisor" ? "Make member" : "Make supervisor"}
+                          </Button>
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            className="size-8 text-muted-foreground hover:text-destructive"
+                            aria-label={`Remove member ${member.user_id}`}
+                            disabled={actionLoading}
+                            onClick={() => void handleRemoveMember(member.user_id)}
+                          >
+                            <Trash2Icon className="size-3.5" />
+                          </Button>
+                        </div>
+                      )}
+                    </div>
+                  ))
+                )}
+              </div>
+            </section>
+          </div>
+          <footer className="flex shrink-0 items-center justify-between gap-3 border-t border-border p-4">
+            <span className="text-xs text-muted-foreground">
+              Membership changes are saved immediately.
+            </span>
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={actionLoading}
+              onClick={() => setShowMembersModal(false)}
+            >
+              Done
+            </Button>
+          </footer>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog
+        open={showAssignRunnerModal}
+        onOpenChange={(open) => {
+          if (!actionLoading) setShowAssignRunnerModal(open);
+        }}
+      >
+        <DialogContent className={modalClass}>
+          <DialogHeader className="shrink-0 border-b border-border p-5">
+            <DialogTitle>Runners for {assigningOrg?.name}</DialogTitle>
+            <DialogDescription>
+              Assign Runners and choose the models this division can use.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="min-h-0 flex-1 space-y-5 overflow-y-auto p-5">
+            <section aria-label="Assigned Runners">
+              <h2 className="mb-3 text-sm font-semibold">Assigned Runners</h2>
+              <div className="divide-y divide-border rounded-lg border border-border">
+                {assigningOrg?.assigned_hosts?.length ? (
+                  assigningOrg.assigned_hosts.map((id) => {
+                    const host = hosts.find((item) => item.host_id === id);
+                    const models = assigningOrg.assigned_host_details?.find(
+                      (item) => item.host_id === id,
+                    )?.allowed_models;
+                    return (
+                      <div key={id} className="flex items-center justify-between gap-3 p-3">
+                        <div className="min-w-0">
+                          <p className="truncate text-sm font-medium">{host?.name || id}</p>
+                          <p className="mt-1 text-xs text-muted-foreground">
+                            {models == null
+                              ? "All models"
+                              : models.length === 0
+                                ? "No models allowed"
+                                : `${models.length} allowed models`}
+                          </p>
+                        </div>
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          className="text-destructive"
+                          disabled={actionLoading}
+                          onClick={() => {
+                            if (assigningOrg) void handleUnassignRunner(assigningOrg.id, id);
+                          }}
+                          aria-label={`Remove Runner ${host?.name || id}`}
+                        >
+                          Remove
+                        </Button>
+                      </div>
+                    );
+                  })
+                ) : (
+                  <p className="p-4 text-sm text-muted-foreground">No Runners assigned.</p>
+                )}
+              </div>
+            </section>
+            <section
+              className="space-y-4 border-t border-border pt-5"
+              aria-label="Runner allocation"
+            >
+              <div className="ui-field space-y-2">
+                <label htmlFor="division-runner" className="text-sm font-medium">
+                  Runner
+                </label>
+                <Select
+                  value={selectedHostId}
+                  onValueChange={(value) => void handleAssignHostChange(value)}
+                  disabled={actionLoading || hosts.length === 0}
+                >
+                  <SelectTrigger id="division-runner" className="w-full">
+                    <SelectValue placeholder="Choose a Runner" />
+                  </SelectTrigger>
+                  <SelectContent position="popper" align="start">
+                    {hosts.map((host) => (
+                      <SelectItem key={host.host_id} value={host.host_id}>
+                        {host.name} · {host.status === "online" ? "Online" : "Offline"}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                {hosts.length === 0 && (
+                  <p className="text-xs text-muted-foreground">
+                    Connect a Runner before assigning access.
+                  </p>
+                )}
+              </div>
+              <fieldset disabled={actionLoading} className="space-y-3">
+                <legend className="mb-3 text-sm font-medium">Model access</legend>
+                <div className="flex flex-wrap gap-4">
+                  <label className="flex cursor-pointer items-center gap-2 text-sm">
+                    <input
+                      type="radio"
+                      name="division-model-policy"
+                      checked={allowAllModels}
+                      onChange={() => setAllowAllModels(true)}
+                      className="size-4 accent-primary"
+                    />
+                    All models
+                  </label>
+                  <label className="flex cursor-pointer items-center gap-2 text-sm">
+                    <input
+                      type="radio"
+                      name="division-model-policy"
+                      checked={!allowAllModels}
+                      onChange={() => setAllowAllModels(false)}
+                      className="size-4 accent-primary"
+                    />
+                    Selected models
+                  </label>
+                </div>
+                <p className="text-xs leading-relaxed text-muted-foreground">
+                  Supervisors can delegate access within this division’s model policy.
+                </p>
+                {!allowAllModels && (
+                  <div className="space-y-3">
+                    <Input
+                      aria-label="Search allowed models"
+                      placeholder="Search models…"
+                      value={modelSearch}
+                      onChange={(event) => setModelSearch(event.target.value)}
+                    />
+                    <div className="max-h-48 divide-y divide-border overflow-y-auto rounded-md border border-border">
+                      {allAvailableModels
+                        .filter((model) =>
+                          model.toLowerCase().includes(modelSearch.trim().toLowerCase()),
+                        )
+                        .map((model) => (
+                          <label
+                            key={model}
+                            className="flex cursor-pointer items-center gap-3 px-3 py-2.5 hover:bg-muted/30"
+                          >
+                            <input
+                              type="checkbox"
+                              checked={selectedModels.includes(model)}
+                              onChange={() => toggleModel(model)}
+                              className="size-4 shrink-0 accent-primary"
+                            />
+                            <span className="break-all font-mono text-xs">{model}</span>
+                          </label>
+                        ))}
+                      {allAvailableModels.length === 0 && (
+                        <p className="p-4 text-sm text-muted-foreground">
+                          No models detected on this Runner.
+                        </p>
+                      )}
+                    </div>
+                    {selectedModels.length === 0 && (
+                      <p className="text-xs text-muted-foreground">
+                        Select at least one model, or choose All models.
+                      </p>
+                    )}
+                  </div>
+                )}
+              </fieldset>
+            </section>
+          </div>
+          <footer className="flex shrink-0 justify-end gap-2 border-t border-border p-4">
+            <Button
+              variant="outline"
+              disabled={actionLoading}
+              onClick={() => setShowAssignRunnerModal(false)}
+            >
+              Cancel
+            </Button>
+            <Button
+              disabled={
+                actionLoading || !selectedHostId || (!allowAllModels && selectedModels.length === 0)
+              }
+              onClick={() => void handleSaveRunnerAssignment()}
+            >
+              {actionLoading ? "Saving…" : "Save assignment"}
+            </Button>
+          </footer>
         </DialogContent>
       </Dialog>
     </PageScroll>

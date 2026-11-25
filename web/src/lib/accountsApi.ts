@@ -414,7 +414,7 @@ export async function listUsers(): Promise<AccountListEntry[] | null> {
 export async function createInvite(
   isAdmin: boolean,
   organizationId?: string | null,
-  role: string = "member",
+  role = "member",
 ): Promise<InviteCreated | AdminFailure> {
   return adminRequest<InviteCreated>(
     () =>

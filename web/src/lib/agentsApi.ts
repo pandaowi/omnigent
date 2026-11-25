@@ -42,11 +42,15 @@ export interface AgentMCPConfig {
 export interface AgentConfig {
   id: string;
   name: string;
+  display_name?: string | null;
+  avatar?: string | null;
   version: number;
   description: string | null;
   instructions: string | null;
   model: string | null;
   harness: string | null;
+  host_id?: string | null;
+  squad?: { leader_id: string; member_ids: string[] } | null;
   mcp_servers: Record<string, AgentMCPConfig>;
 }
 
@@ -61,11 +65,37 @@ export interface MCPConfigPatch {
 }
 
 export interface AgentConfigPatch {
+  display_name?: string | null;
+  avatar?: string | null;
+  host_id?: string | null;
   description?: string | null;
   instructions?: string;
   model?: string;
   harness?: string;
   mcp_servers?: Record<string, MCPConfigPatch | null>;
+}
+
+export interface AgentSquadInput {
+  name: string;
+  display_name: string;
+  avatar?: string;
+  description?: string;
+  leader_id: string;
+  member_ids: string[];
+  agent_id?: string;
+}
+
+export async function saveAgentSquad(
+  input: AgentSquadInput,
+  etag?: string | null,
+): Promise<InstalledAgent> {
+  const res = await authenticatedFetch("/v1/agents/squads", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...(etag ? { "If-Match": etag } : {}) },
+    body: JSON.stringify(input),
+  });
+  if (!res.ok) throw await apiErrorFromResponse(res);
+  return res.json();
 }
 
 export interface AgentConfigRevision {

@@ -20,15 +20,40 @@ def org_store(tmp_path: Path) -> OrganizationStore:
 
 
 class TestSupervisorRBACStore:
+    def test_agent_division_access_follows_membership_and_workspace(
+        self, org_store: OrganizationStore
+    ) -> None:
+        from omnigent.db.db_models import workspace_scope
+
+        org_store.create_organization(
+            "Engineering", created_by="admin@example.test", org_id="engineering"
+        )
+        org_store.add_org_member("engineering", "member@example.test")
+        org_store.add_org_member("engineering", "supervisor@example.test", role="supervisor")
+        org_store.set_agent_divisions("agent-id", ["engineering"], "admin@example.test")
+        assert org_store.agent_division_access("agent-id", "member@example.test") == (True, True)
+        assert org_store.agent_division_access("agent-id", "supervisor@example.test") == (
+            True,
+            True,
+        )
+        assert org_store.agent_division_access("agent-id", "other@example.test") == (True, False)
+        with workspace_scope(123):
+            assert org_store.agent_division_access("agent-id", "member@example.test") == (
+                False,
+                False,
+            )
+        org_store.remove_org_member("engineering", "member@example.test")
+        assert org_store.agent_division_access("agent-id", "member@example.test") == (True, False)
+
     def test_supervisor_assignment_and_managed_users(self, org_store: OrganizationStore) -> None:
         # Create organizations
-        eng = org_store.create_organization(
+        org_store.create_organization(
             name="Engineering",
             description="Engineering Team",
             created_by="admin@example.com",
             org_id="org_eng",
         )
-        fin = org_store.create_organization(
+        org_store.create_organization(
             name="Finance",
             description="Finance Team",
             created_by="admin@example.com",
@@ -93,6 +118,7 @@ class TestSupervisorRBACStore:
 
     def test_division_runner_and_model_allocation(self, org_store: OrganizationStore) -> None:
         import uuid
+
         test_host_id = uuid.uuid4().hex
         org_store.create_organization(
             name="Data Science",
@@ -122,7 +148,10 @@ class TestSupervisorRBACStore:
         assert test_host_id in org["assigned_hosts"]
         assert "spv_ds@example.com" in org["supervisors"]
         assert len(org["assigned_host_details"]) == 1
-        assert org["assigned_host_details"][0]["allowed_models"] == ["claude-3-5-sonnet", "gemini-1.5-pro"]
+        assert org["assigned_host_details"][0]["allowed_models"] == [
+            "claude-3-5-sonnet",
+            "gemini-1.5-pro",
+        ]
 
 
 class TestWorkspaceFolderIsolation:

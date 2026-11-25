@@ -347,7 +347,8 @@ export function TasksPage({ templatesOnly = false }: { templatesOnly?: boolean }
             </Button>
           </div>
           <p className="text-ui text-muted-foreground">
-            Better-Paseo board view to monitor, organize, and execute automated agent tasks across states.
+            Better-Paseo board view to monitor, organize, and execute automated agent tasks across
+            states.
           </p>
         </div>
         <Button
@@ -515,12 +516,7 @@ export function TasksPage({ templatesOnly = false }: { templatesOnly?: boolean }
               Loading automations…
             </div>
           ) : filtered.length === 0 ? (
-            <EmptyState
-              hasAny={hasAnyTasks}
-              showSuggestions={filter === "all"}
-              onPickTemplate={openFromTemplate}
-              triggersSupported={triggersSupported}
-            />
+            <EmptyState hasAny={hasAnyTasks} />
           ) : viewMode === "board" ? (
             <TasksBoard
               tasks={filtered}

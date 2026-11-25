@@ -950,15 +950,19 @@ def _normalize_tarinfo(tarinfo: tarfile.TarInfo) -> tarfile.TarInfo:
     return tarinfo
 
 
+def restore_bundle_executable_bits(bundle_dir: Path, original_bundle: bytes) -> None:
+    """Restore executable bits after extracting a validated archive."""
+    with tarfile.open(fileobj=io.BytesIO(original_bundle), mode="r:*") as archive:
+        for member in archive:
+            path = bundle_dir / member.name
+            if member.isfile() and path.is_file():
+                path.chmod(0o644 | (member.mode & 0o111))
+
+
 def _tar_gz_dir(bundle_dir: Path, *, original_bundle: bytes | None = None) -> bytes:
     """Pack a bundle directory into deterministic ``.tar.gz`` bytes."""
-    # extract_safe drops attributes; restore only executable bits from the validated archive.
     if original_bundle is not None:
-        with tarfile.open(fileobj=io.BytesIO(original_bundle), mode="r:*") as archive:
-            for member in archive:
-                path = bundle_dir / member.name
-                if member.isfile() and path.is_file():
-                    path.chmod(0o644 | (member.mode & 0o111))
+        restore_bundle_executable_bits(bundle_dir, original_bundle)
     buf = io.BytesIO()
     with (
         gzip.GzipFile(fileobj=buf, mode="wb", mtime=0) as gz,

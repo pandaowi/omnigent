@@ -35,6 +35,7 @@ export interface MentionBrowserParams {
   mentionEntries: WorkspaceFile[];
   /** Every matching session, uncapped; the browser decides how many to show. */
   sessionEntries?: readonly SessionMention[];
+  agentEntries?: readonly SessionMention[];
   /** The textarea value and a setter (which may also flag the draft dirty). */
   text: string;
   setText: (next: string) => void;
@@ -104,6 +105,7 @@ export function useMentionBrowser(params: MentionBrowserParams): MentionBrowser 
     setMention,
     mentionEntries,
     sessionEntries = NO_SESSION_MENTIONS,
+    agentEntries = NO_SESSION_MENTIONS,
     text,
     setText,
     textareaRef,
@@ -138,6 +140,7 @@ export function useMentionBrowser(params: MentionBrowserParams): MentionBrowser 
   } else {
     sessionRows = sessionEntries.slice(0, SESSION_MENTION_CAP);
   }
+  if (level === null) sessionRows = [...agentEntries, ...sessionRows];
   const fileRows = level === null ? mentionEntries : NO_FILE_ENTRIES;
   // Rows: the category row (if shown), then sessions, then files.
   const sessionOffset = category ? 1 : 0;

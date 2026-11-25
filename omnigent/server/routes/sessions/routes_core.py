@@ -1890,6 +1890,20 @@ def register_core_routes(
                 project_families, conversation_store, permission_store, [conv], user_id
             )
             resp.family = families.get(conv.id)
+        if body.labels.get("omnigent.agent_mention") == "true" and body.parent_session_id:
+            from omnigent.runtime import session_stream
+            from omnigent.server.schemas import SessionCreatedEvent
+
+            session_stream.publish(
+                body.parent_session_id,
+                SessionCreatedEvent(
+                    type="session.created",
+                    conversation_id=body.parent_session_id,
+                    child_session_id=resp.id,
+                    agent_id=resp.agent_id,
+                    parent_session_id=body.parent_session_id,
+                ).model_dump(),
+            )
         add_audit_attrs(session_id=resp.id, agent=resp.agent_id)
         return resp
 

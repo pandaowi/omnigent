@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
 import os
@@ -9,10 +10,12 @@ import secrets
 from typing import Any
 
 from sqlalchemy import BigInteger, ForeignKey, Integer, String, Text, delete, select
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Mapped, Session, mapped_column
 
 from omnigent.db.db_models import OmnigentBase, Uuid16, current_workspace_id
-from omnigent.db.utils import get_or_create_engine, now_epoch
+from omnigent.db.utils import get_or_create_engine, make_named_managed_session_maker, now_epoch
+from omnigent.models.model_fallbacks import NATIVE_ANTIGRAVITY_MODELS
 
 _logger = logging.getLogger(__name__)
 
@@ -100,11 +103,25 @@ class SqlOrganizationInvite(OmnigentBase):
     created_at: Mapped[int] = mapped_column(Integer, default=now_epoch)
 
 
+class SqlAgentDivisionAccess(OmnigentBase):
+    """Publication policy; an empty division list retains explicit revocation."""
+
+    __tablename__ = "agent_division_access"
+
+    workspace_id: Mapped[int] = mapped_column(
+        BigInteger, primary_key=True, default=current_workspace_id
+    )
+    agent_id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    division_ids: Mapped[str] = mapped_column(Text, nullable=False)
+    assigned_by: Mapped[str] = mapped_column(String(128), nullable=False)
+
+
 class OrganizationStore:
     """Store for managing organizations and host permissions."""
 
     def __init__(self, db_uri: str | None = None) -> None:
         import tempfile
+
         uri = (
             db_uri
             or os.environ.get("DATABASE_URL")
@@ -113,23 +130,114 @@ class OrganizationStore:
         )
         self.storage_location = uri
         self._engine = get_or_create_engine(uri)
+        self._agent_session = make_named_managed_session_maker(
+            self._engine, query_name_prefix="omnigent.agent_division_access"
+        )
         try:
             OmnigentBase.metadata.create_all(
                 self._engine,
                 tables=[
-                    SqlHostPermission.__table__,
-                    SqlOrganization.__table__,
-                    SqlOrganizationMember.__table__,
-                    SqlOrganizationHostAssignment.__table__,
-                    SqlOrganizationInvite.__table__,
+                    OmnigentBase.metadata.tables[model.__tablename__]
+                    for model in (
+                        SqlHostPermission,
+                        SqlOrganization,
+                        SqlOrganizationMember,
+                        SqlOrganizationHostAssignment,
+                        SqlOrganizationInvite,
+                        SqlAgentDivisionAccess,
+                    )
                 ],
                 checkfirst=True,
             )
-        except Exception as e:
+        except SQLAlchemyError as e:
             _logger.warning("Could not auto-create organization tables: %s", e)
 
     def _session(self) -> Session:
         return Session(self._engine)
+
+    def get_agent_divisions(self, agent_id: str) -> list[str] | None:
+        with self._agent_session("read_publication") as session:
+            row = session.get(SqlAgentDivisionAccess, (current_workspace_id(), agent_id))
+            return json.loads(row.division_ids) if row else None
+
+    def set_agent_divisions(
+        self, agent_id: str, division_ids: list[str], assigned_by: str
+    ) -> list[str]:
+        ids = sorted(set(division_ids))
+        with self._agent_session("publish_to_divisions") as session:
+            found = set(
+                session.scalars(select(SqlOrganization.id).where(SqlOrganization.id.in_(ids)))
+            )
+            if found != set(ids):
+                raise ValueError("Division not found")
+            row = session.get(SqlAgentDivisionAccess, (current_workspace_id(), agent_id))
+            if row is None:
+                session.add(
+                    SqlAgentDivisionAccess(
+                        agent_id=agent_id, division_ids=json.dumps(ids), assigned_by=assigned_by
+                    )
+                )
+            else:
+                row.division_ids = json.dumps(ids)
+                row.assigned_by = assigned_by
+        return ids
+
+    def agent_division_access(self, agent_id: str, user_id: str | None) -> tuple[bool, bool]:
+        with self._agent_session("authorize_use") as session:
+            row = session.get(SqlAgentDivisionAccess, (current_workspace_id(), agent_id))
+            if row is None:
+                return False, False
+            divisions = json.loads(row.division_ids)
+            allowed = bool(
+                user_id
+                and session.scalar(
+                    select(SqlOrganizationMember.user_id)
+                    .join(
+                        SqlOrganization,
+                        SqlOrganization.id == SqlOrganizationMember.organization_id,
+                    )
+                    .where(
+                        SqlOrganizationMember.user_id == user_id,
+                        SqlOrganizationMember.organization_id.in_(divisions),
+                    )
+                    .limit(1)
+                )
+            )
+            return True, allowed
+
+    def get_division_agent_ids(self, user_id: str) -> list[str]:
+        with self._agent_session("discover_assigned_agents") as session:
+            divisions = set(
+                session.scalars(
+                    select(SqlOrganizationMember.organization_id)
+                    .join(
+                        SqlOrganization,
+                        SqlOrganization.id == SqlOrganizationMember.organization_id,
+                    )
+                    .where(SqlOrganizationMember.user_id == user_id)
+                )
+            )
+            if not divisions:
+                return []
+            policies = session.scalars(
+                select(SqlAgentDivisionAccess).where(
+                    SqlAgentDivisionAccess.workspace_id == current_workspace_id()
+                )
+            )
+            return sorted(
+                row.agent_id
+                for row in policies
+                if divisions.intersection(json.loads(row.division_ids))
+            )
+
+    def remove_agent_divisions(self, agent_id: str) -> None:
+        with self._agent_session("remove_publication") as session:
+            session.execute(
+                delete(SqlAgentDivisionAccess).where(
+                    SqlAgentDivisionAccess.workspace_id == current_workspace_id(),
+                    SqlAgentDivisionAccess.agent_id == agent_id,
+                )
+            )
 
     # ── Host Assignments ──────────────────────────────────────────
 
@@ -222,15 +330,22 @@ class OrganizationStore:
     def list_host_assignments(self, host_id: str) -> dict[str, Any]:
         ws_id = current_workspace_id()
         with self._session() as s:
-            user_rows = s.execute(
-                select(SqlHostPermission).where(
-                    SqlHostPermission.workspace_id == ws_id,
-                    SqlHostPermission.host_id == host_id,
+            user_rows = (
+                s.execute(
+                    select(SqlHostPermission).where(
+                        SqlHostPermission.workspace_id == ws_id,
+                        SqlHostPermission.host_id == host_id,
+                    )
                 )
-            ).scalars().all()
+                .scalars()
+                .all()
+            )
             org_rows = s.execute(
                 select(SqlOrganizationHostAssignment, SqlOrganization.name)
-                .join(SqlOrganization, SqlOrganization.id == SqlOrganizationHostAssignment.organization_id)
+                .join(
+                    SqlOrganization,
+                    SqlOrganization.id == SqlOrganizationHostAssignment.organization_id,
+                )
                 .where(
                     SqlOrganizationHostAssignment.workspace_id == ws_id,
                     SqlOrganizationHostAssignment.host_id == host_id,
@@ -241,56 +356,65 @@ class OrganizationStore:
             for r in user_rows:
                 models = None
                 if r.allowed_models:
-                    try:
+                    with contextlib.suppress(json.JSONDecodeError):
                         models = json.loads(r.allowed_models)
-                    except Exception:
-                        pass
-                users.append({
-                    "user_id": r.user_id,
-                    "level": r.level,
-                    "assigned_by": r.assigned_by,
-                    "created_at": r.created_at,
-                    "allowed_models": models,
-                })
+                users.append(
+                    {
+                        "user_id": r.user_id,
+                        "level": r.level,
+                        "assigned_by": r.assigned_by,
+                        "created_at": r.created_at,
+                        "allowed_models": models,
+                    }
+                )
 
             orgs = []
             for r in org_rows:
                 models = None
                 if r[0].allowed_models:
-                    try:
+                    with contextlib.suppress(json.JSONDecodeError):
                         models = json.loads(r[0].allowed_models)
-                    except Exception:
-                        pass
-                orgs.append({
-                    "organization_id": r[0].organization_id,
-                    "name": r[1],
-                    "created_at": r[0].created_at,
-                    "allowed_models": models,
-                })
+                orgs.append(
+                    {
+                        "organization_id": r[0].organization_id,
+                        "name": r[1],
+                        "created_at": r[0].created_at,
+                        "allowed_models": models,
+                    }
+                )
 
             return {"users": users, "organizations": orgs}
 
     def get_user_authorized_host_ids(self, user_id: str) -> set[str]:
         ws_id = current_workspace_id()
         with self._session() as s:
-            direct_hosts = s.execute(
-                select(SqlHostPermission.host_id).where(
-                    SqlHostPermission.workspace_id == ws_id,
-                    SqlHostPermission.user_id == user_id,
+            direct_hosts = (
+                s.execute(
+                    select(SqlHostPermission.host_id).where(
+                        SqlHostPermission.workspace_id == ws_id,
+                        SqlHostPermission.user_id == user_id,
+                    )
                 )
-            ).scalars().all()
+                .scalars()
+                .all()
+            )
 
-            org_hosts = s.execute(
-                select(SqlOrganizationHostAssignment.host_id)
-                .join(
-                    SqlOrganizationMember,
-                    SqlOrganizationMember.organization_id == SqlOrganizationHostAssignment.organization_id,
+            org_hosts = (
+                s.execute(
+                    select(SqlOrganizationHostAssignment.host_id)
+                    .join(
+                        SqlOrganizationMember,
+                        SqlOrganizationMember.organization_id
+                        == SqlOrganizationHostAssignment.organization_id,
+                    )
+                    .where(
+                        SqlOrganizationHostAssignment.workspace_id == ws_id,
+                        SqlOrganizationMember.user_id == user_id,
+                    )
                 )
-                .where(
-                    SqlOrganizationHostAssignment.workspace_id == ws_id,
-                    SqlOrganizationMember.user_id == user_id,
-                )
-            ).scalars().all()
+                .scalars()
+                .all()
+            )
 
             return set(direct_hosts) | set(org_hosts)
 
@@ -319,30 +443,38 @@ class OrganizationStore:
             if user_perm is not None and user_perm.allowed_models is not None:
                 try:
                     return json.loads(user_perm.allowed_models)
-                except Exception:
+                except json.JSONDecodeError:
                     return None
 
-            # If user has explicit permission with allowed_models is None, they have access to all models
+            # An explicit unrestricted assignment grants access to all models.
             if user_perm is not None and user_perm.allowed_models is None:
                 return None
 
             # 2. Check team/organization permissions
-            user_orgs = s.execute(
-                select(SqlOrganizationMember.organization_id).where(
-                    SqlOrganizationMember.user_id == user_id
+            user_orgs = (
+                s.execute(
+                    select(SqlOrganizationMember.organization_id).where(
+                        SqlOrganizationMember.user_id == user_id
+                    )
                 )
-            ).scalars().all()
+                .scalars()
+                .all()
+            )
 
             if not user_orgs:
                 return None
 
-            org_assignments = s.execute(
-                select(SqlOrganizationHostAssignment).where(
-                    SqlOrganizationHostAssignment.workspace_id == ws_id,
-                    SqlOrganizationHostAssignment.host_id == host_id,
-                    SqlOrganizationHostAssignment.organization_id.in_(user_orgs),
+            org_assignments = (
+                s.execute(
+                    select(SqlOrganizationHostAssignment).where(
+                        SqlOrganizationHostAssignment.workspace_id == ws_id,
+                        SqlOrganizationHostAssignment.host_id == host_id,
+                        SqlOrganizationHostAssignment.organization_id.in_(user_orgs),
+                    )
                 )
-            ).scalars().all()
+                .scalars()
+                .all()
+            )
 
             if not org_assignments:
                 return None
@@ -358,32 +490,30 @@ class OrganizationStore:
                     if isinstance(models, list):
                         allowed_union.update(models)
                         has_restriction = True
-                except Exception:
+                except json.JSONDecodeError:
                     pass
 
             return list(allowed_union) if has_restriction else None
 
     def get_all_user_host_assignments(self) -> dict[str, dict[str, Any]]:
-        """Return mapping of user_id -> { host_id, level, harness, default_model, allowed_harnesses, allowed_models }."""
+        """Return each user's assigned Runner, harness, models, and permission level."""
         ws_id = current_workspace_id()
         with self._session() as s:
-            rows = s.execute(
-                select(SqlHostPermission).where(SqlHostPermission.workspace_id == ws_id)
-            ).scalars().all()
+            rows = (
+                s.execute(select(SqlHostPermission).where(SqlHostPermission.workspace_id == ws_id))
+                .scalars()
+                .all()
+            )
             mapping: dict[str, dict[str, Any]] = {}
             for r in rows:
                 models = None
                 if r.allowed_models:
-                    try:
+                    with contextlib.suppress(json.JSONDecodeError):
                         models = json.loads(r.allowed_models)
-                    except Exception:
-                        pass
                 allowed_harnesses = None
                 if r.allowed_harnesses:
-                    try:
+                    with contextlib.suppress(json.JSONDecodeError):
                         allowed_harnesses = json.loads(r.allowed_harnesses)
-                    except Exception:
-                        pass
                 harness = r.harness
                 if not harness and models:
                     if any("gemini" in m.lower() for m in models):
@@ -396,7 +526,8 @@ class OrganizationStore:
                     "host_id": r.host_id,
                     "level": r.level,
                     "harness": harness or "antigravity-native",
-                    "default_model": r.default_model or (models[0] if models else "gemini-3.8-flash-high"),
+                    "default_model": r.default_model
+                    or (models[0] if models else NATIVE_ANTIGRAVITY_MODELS.model_ids[3]),
                     "allowed_harnesses": allowed_harnesses or [harness or "antigravity-native"],
                     "allowed_models": models,
                 }
@@ -406,26 +537,26 @@ class OrganizationStore:
         """Return the execution assignment for a specific user."""
         ws_id = current_workspace_id()
         with self._session() as s:
-            row = s.execute(
-                select(SqlHostPermission).where(
-                    SqlHostPermission.workspace_id == ws_id,
-                    SqlHostPermission.user_id == user_id,
+            row = (
+                s.execute(
+                    select(SqlHostPermission).where(
+                        SqlHostPermission.workspace_id == ws_id,
+                        SqlHostPermission.user_id == user_id,
+                    )
                 )
-            ).scalars().first()
+                .scalars()
+                .first()
+            )
             if row is None:
                 return None
             models = None
             if row.allowed_models:
-                try:
+                with contextlib.suppress(json.JSONDecodeError):
                     models = json.loads(row.allowed_models)
-                except Exception:
-                    pass
             allowed_harnesses = None
             if row.allowed_harnesses:
-                try:
+                with contextlib.suppress(json.JSONDecodeError):
                     allowed_harnesses = json.loads(row.allowed_harnesses)
-                except Exception:
-                    pass
             harness = row.harness
             if not harness and models:
                 if any("gemini" in m.lower() for m in models):
@@ -438,8 +569,10 @@ class OrganizationStore:
                 "user_id": row.user_id,
                 "host_id": row.host_id,
                 "level": row.level,
-                "harness": harness or (allowed_harnesses[0] if allowed_harnesses else "antigravity-native"),
-                "default_model": row.default_model or (models[0] if models else "gemini-3.8-flash-high"),
+                "harness": harness
+                or (allowed_harnesses[0] if allowed_harnesses else "antigravity-native"),
+                "default_model": row.default_model
+                or (models[0] if models else NATIVE_ANTIGRAVITY_MODELS.model_ids[3]),
                 "allowed_harnesses": allowed_harnesses or [harness or "antigravity-native"],
                 "allowed_models": models,
             }
@@ -466,7 +599,14 @@ class OrganizationStore:
                     )
                 )
                 s.commit()
-                return {"user_id": user_id, "host_id": None, "allowed_models": None, "harness": None, "default_model": None, "allowed_harnesses": None}
+                return {
+                    "user_id": user_id,
+                    "host_id": None,
+                    "allowed_models": None,
+                    "harness": None,
+                    "default_model": None,
+                    "allowed_harnesses": None,
+                }
 
             # If harness not provided, infer from allowed_harnesses or allowed_models
             if not harness and allowed_harnesses:
@@ -481,7 +621,9 @@ class OrganizationStore:
                 allowed_harnesses = [harness]
 
             models_str = json.dumps(allowed_models) if allowed_models is not None else None
-            harnesses_str = json.dumps(allowed_harnesses) if allowed_harnesses is not None else None
+            harnesses_str = (
+                json.dumps(allowed_harnesses) if allowed_harnesses is not None else None
+            )
 
             # remove other host assignments for this user
             s.execute(
@@ -562,53 +704,78 @@ class OrganizationStore:
                 "created_at": org.created_at,
             }
 
-    def list_organizations(self, user_id: str | None = None, is_admin: bool = False) -> list[dict[str, Any]]:
+    def list_organizations(
+        self, user_id: str | None = None, is_admin: bool = False
+    ) -> list[dict[str, Any]]:
         with self._session() as s:
             if is_admin or user_id is None:
-                orgs = s.execute(select(SqlOrganization).order_by(SqlOrganization.created_at.desc())).scalars().all()
+                orgs = (
+                    s.execute(select(SqlOrganization).order_by(SqlOrganization.created_at.desc()))
+                    .scalars()
+                    .all()
+                )
             else:
-                orgs = s.execute(
-                    select(SqlOrganization)
-                    .join(SqlOrganizationMember, SqlOrganizationMember.organization_id == SqlOrganization.id)
-                    .where(SqlOrganizationMember.user_id == user_id)
-                    .order_by(SqlOrganization.created_at.desc())
-                ).scalars().all()
+                orgs = (
+                    s.execute(
+                        select(SqlOrganization)
+                        .join(
+                            SqlOrganizationMember,
+                            SqlOrganizationMember.organization_id == SqlOrganization.id,
+                        )
+                        .where(SqlOrganizationMember.user_id == user_id)
+                        .order_by(SqlOrganization.created_at.desc())
+                    )
+                    .scalars()
+                    .all()
+                )
 
             result = []
             for org in orgs:
-                members = s.execute(
-                    select(SqlOrganizationMember).where(SqlOrganizationMember.organization_id == org.id)
-                ).scalars().all()
-                host_rows = s.execute(
-                    select(SqlOrganizationHostAssignment).where(
-                        SqlOrganizationHostAssignment.organization_id == org.id
+                members = (
+                    s.execute(
+                        select(SqlOrganizationMember).where(
+                            SqlOrganizationMember.organization_id == org.id
+                        )
                     )
-                ).scalars().all()
+                    .scalars()
+                    .all()
+                )
+                host_rows = (
+                    s.execute(
+                        select(SqlOrganizationHostAssignment).where(
+                            SqlOrganizationHostAssignment.organization_id == org.id
+                        )
+                    )
+                    .scalars()
+                    .all()
+                )
                 assigned_hosts = [h.host_id for h in host_rows]
                 host_details = []
                 for h in host_rows:
                     models = None
                     if h.allowed_models:
-                        try:
+                        with contextlib.suppress(json.JSONDecodeError):
                             models = json.loads(h.allowed_models)
-                        except Exception:
-                            pass
-                    host_details.append({
-                        "host_id": h.host_id,
-                        "allowed_models": models,
-                    })
+                    host_details.append(
+                        {
+                            "host_id": h.host_id,
+                            "allowed_models": models,
+                        }
+                    )
                 supervisors = [m.user_id for m in members if m.role == "supervisor"]
-                result.append({
-                    "id": org.id,
-                    "name": org.name,
-                    "description": org.description,
-                    "created_by": org.created_by,
-                    "created_at": org.created_at,
-                    "member_count": len(members),
-                    "supervisors": supervisors,
-                    "assigned_hosts": assigned_hosts,
-                    "assigned_host_details": host_details,
-                })
+                result.append(
+                    {
+                        "id": org.id,
+                        "name": org.name,
+                        "description": org.description,
+                        "created_by": org.created_by,
+                        "created_at": org.created_at,
+                        "member_count": len(members),
+                        "supervisors": supervisors,
+                        "assigned_hosts": assigned_hosts,
+                        "assigned_host_details": host_details,
+                    }
+                )
             return result
 
     def get_organization(self, org_id: str) -> dict[str, Any] | None:
@@ -616,27 +783,37 @@ class OrganizationStore:
             org = s.get(SqlOrganization, org_id)
             if org is None:
                 return None
-            members = s.execute(
-                select(SqlOrganizationMember).where(SqlOrganizationMember.organization_id == org_id)
-            ).scalars().all()
-            host_rows = s.execute(
-                select(SqlOrganizationHostAssignment).where(
-                    SqlOrganizationHostAssignment.organization_id == org_id
+            members = (
+                s.execute(
+                    select(SqlOrganizationMember).where(
+                        SqlOrganizationMember.organization_id == org_id
+                    )
                 )
-            ).scalars().all()
+                .scalars()
+                .all()
+            )
+            host_rows = (
+                s.execute(
+                    select(SqlOrganizationHostAssignment).where(
+                        SqlOrganizationHostAssignment.organization_id == org_id
+                    )
+                )
+                .scalars()
+                .all()
+            )
             assigned_hosts = [h.host_id for h in host_rows]
             host_details = []
             for h in host_rows:
                 models = None
                 if h.allowed_models:
-                    try:
+                    with contextlib.suppress(json.JSONDecodeError):
                         models = json.loads(h.allowed_models)
-                    except Exception:
-                        pass
-                host_details.append({
-                    "host_id": h.host_id,
-                    "allowed_models": models,
-                })
+                host_details.append(
+                    {
+                        "host_id": h.host_id,
+                        "allowed_models": models,
+                    }
+                )
             supervisors = [m.user_id for m in members if m.role == "supervisor"]
             return {
                 "id": org.id,
@@ -746,39 +923,38 @@ class OrganizationStore:
 
     def get_user_organizations(self, user_id: str) -> list[dict[str, Any]]:
         with self._session() as s:
-            rows = (
-                s.execute(
-                    select(SqlOrganizationMember.organization_id, SqlOrganizationMember.role, SqlOrganization.name)
-                    .join(SqlOrganization, SqlOrganization.id == SqlOrganizationMember.organization_id)
-                    .where(SqlOrganizationMember.user_id == user_id)
+            rows = s.execute(
+                select(
+                    SqlOrganizationMember.organization_id,
+                    SqlOrganizationMember.role,
+                    SqlOrganization.name,
                 )
-                .all()
-            )
-            return [
-                {"id": r[0], "role": r[1], "name": r[2]}
-                for r in rows
-            ]
+                .join(SqlOrganization, SqlOrganization.id == SqlOrganizationMember.organization_id)
+                .where(SqlOrganizationMember.user_id == user_id)
+            ).all()
+            return [{"id": r[0], "role": r[1], "name": r[2]} for r in rows]
 
     def get_all_users_organizations_map(self) -> dict[str, list[dict[str, Any]]]:
         with self._session() as s:
-            rows = (
-                s.execute(
-                    select(
-                        SqlOrganizationMember.user_id,
-                        SqlOrganizationMember.organization_id,
-                        SqlOrganizationMember.role,
-                        SqlOrganization.name,
-                    ).join(SqlOrganization, SqlOrganization.id == SqlOrganizationMember.organization_id)
+            rows = s.execute(
+                select(
+                    SqlOrganizationMember.user_id,
+                    SqlOrganizationMember.organization_id,
+                    SqlOrganizationMember.role,
+                    SqlOrganization.name,
+                ).join(
+                    SqlOrganization, SqlOrganization.id == SqlOrganizationMember.organization_id
                 )
-                .all()
-            )
+            ).all()
             result: dict[str, list[dict[str, Any]]] = {}
             for uid, org_id, role, org_name in rows:
-                result.setdefault(uid, []).append({
-                    "id": org_id,
-                    "name": org_name,
-                    "role": role,
-                })
+                result.setdefault(uid, []).append(
+                    {
+                        "id": org_id,
+                        "name": org_name,
+                        "role": role,
+                    }
+                )
             return result
 
     def is_user_supervisor(self, user_id: str, org_id: str | None = None) -> bool:
@@ -824,11 +1000,15 @@ class OrganizationStore:
 
     def get_org_hosts(self, org_id: str) -> list[str]:
         with self._session() as s:
-            rows = s.execute(
-                select(SqlOrganizationHostAssignment.host_id).where(
-                    SqlOrganizationHostAssignment.organization_id == org_id
+            rows = (
+                s.execute(
+                    select(SqlOrganizationHostAssignment.host_id).where(
+                        SqlOrganizationHostAssignment.organization_id == org_id
+                    )
                 )
-            ).scalars().all()
+                .scalars()
+                .all()
+            )
             return [h.hex() if isinstance(h, (bytes, bytearray)) else str(h) for h in rows]
 
     def get_org_host_details(self, org_id: str, host_id: str) -> dict[str, Any] | None:
@@ -841,7 +1021,9 @@ class OrganizationStore:
                 "organization_id": org_id,
                 "host_id": host_id,
                 "allowed_models": json.loads(row.allowed_models) if row.allowed_models else None,
-                "allowed_harnesses": json.loads(row.allowed_harnesses) if row.allowed_harnesses else None,
+                "allowed_harnesses": json.loads(row.allowed_harnesses)
+                if row.allowed_harnesses
+                else None,
                 "harness": row.harness,
                 "default_model": row.default_model,
             }

@@ -241,3 +241,119 @@ BACKGROUND_TITLE_CLAUDE_ECONOMY_MODEL = _BACKGROUND_TITLE_FALLBACKS["claude"].mo
 
 #: The codex-family arm background session titles pin.
 BACKGROUND_TITLE_CODEX_ECONOMY_MODEL = _BACKGROUND_TITLE_FALLBACKS["codex"].model_ids[0]
+
+
+NATIVE_ANTIGRAVITY_MODELS = StaticModelFallback(
+    model_ids=(
+        "gemini-4-argon-high",
+        "gemini-4-argon-medium",
+        "gemini-4-argon-low",
+        "gemini-3.8-flash-high",
+        "gemini-3.8-flash-medium",
+        "gemini-3.8-flash-low",
+        "claude-opus-5-5-high",
+        "claude-opus-5-5-medium",
+        "claude-opus-5-5-low",
+        "claude-sonnet-5-5-high",
+        "claude-sonnet-5-5-medium",
+        "claude-sonnet-5-5-low",
+        "gpt-oss-120b-medium",
+        "gemini-2.5-pro",
+        "gemini-2.5-flash",
+        "gemini-2.0-flash",
+        "gemini-1.5-pro",
+    ),
+    owner="Antigravity native harness",
+    provenance="Existing native harness offline compatibility catalog",
+    discovery_gap="Runner CLI discovery may be unavailable before assignment or while offline",
+)
+
+
+NATIVE_CODEX_MODELS = StaticModelFallback(
+    model_ids=(
+        "gpt-5.6-sol",
+        "gpt-5.6-terra",
+        "gpt-5.6-luna",
+        "gpt-5-mini",
+        "gpt-4o",
+        "gpt-4o-mini",
+        "o1",
+        "o3-mini",
+        "chatgpt-4o-latest",
+    ),
+    owner="Runner model options",
+    provenance="Existing native harness offline compatibility catalog",
+    discovery_gap="Runner CLI discovery may be unavailable before assignment or while offline",
+)
+
+
+NATIVE_CLAUDE_MODELS = StaticModelFallback(
+    model_ids=("claude-3-7-sonnet-latest", "claude-3-5-sonnet-latest", "claude-3-5-haiku-latest"),
+    owner="Runner model options",
+    provenance="Existing native harness offline compatibility catalog",
+    discovery_gap="Runner CLI discovery may be unavailable before assignment or while offline",
+)
+
+
+NATIVE_OPENCODE_MODELS = StaticModelFallback(
+    model_ids=("gpt-5.6-sol", "gpt-4o", "claude-3-7-sonnet", "deepseek-chat"),
+    owner="Runner model options",
+    provenance="Existing native harness offline compatibility catalog",
+    discovery_gap="Runner CLI discovery may be unavailable before assignment or while offline",
+)
+
+
+_NATIVE_FALLBACK_LABELS: dict[StaticModelFallback, tuple[str, ...]] = {
+    NATIVE_ANTIGRAVITY_MODELS: (
+        "Gemini 4 Argon (High)",
+        "Gemini 4 Argon (Medium)",
+        "Gemini 4 Argon (Low)",
+        "Gemini 3.8 Flash (High)",
+        "Gemini 3.8 Flash (Medium)",
+        "Gemini 3.8 Flash (Low)",
+        "Claude Opus 5.5 (High)",
+        "Claude Opus 5.5 (Medium)",
+        "Claude Opus 5.5 (Low)",
+        "Claude Sonnet 5.5 (High)",
+        "Claude Sonnet 5.5 (Medium)",
+        "Claude Sonnet 5.5 (Low)",
+        "GPT-OSS 120B (Medium)",
+        "Gemini 2.5 Pro",
+        "Gemini 2.5 Flash",
+        "Gemini 2.0 Flash",
+        "Gemini 1.5 Pro",
+    ),
+    NATIVE_CODEX_MODELS: (
+        "GPT 5.6 Sol (Default)",
+        "GPT 5.6 Terra",
+        "GPT 5.6 Luna",
+        "GPT 5 Mini",
+        "GPT-4o",
+        "GPT-4o Mini",
+        NATIVE_CODEX_MODELS.model_ids[6],
+        NATIVE_CODEX_MODELS.model_ids[7],
+        "ChatGPT-4o Latest",
+    ),
+    NATIVE_CLAUDE_MODELS: ("Claude 3.7 Sonnet (Default)", "Claude 3.5 Sonnet", "Claude 3.5 Haiku"),
+    NATIVE_OPENCODE_MODELS: (
+        "GPT 5.6 Sol (Default)",
+        "GPT-4o",
+        "Claude 3.7 Sonnet",
+        "DeepSeek-V3",
+    ),
+}
+
+
+def native_fallback_rows(catalog: StaticModelFallback) -> list[dict[str, object]]:
+    """Build independent picker rows for an owned offline catalog."""
+    default_index = 3 if catalog is NATIVE_ANTIGRAVITY_MODELS else 0
+    return [
+        {
+            "id": model_id,
+            "displayName": label,
+            **({"isDefault": True} if index == default_index else {}),
+        }
+        for index, (model_id, label) in enumerate(
+            zip(catalog.model_ids, _NATIVE_FALLBACK_LABELS[catalog], strict=True)
+        )
+    ]

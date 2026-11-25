@@ -14,6 +14,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import type { ReactElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { useChatStore } from "@/store/chatStore";
+import * as agentMentionApi from "@/lib/agentMentions";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import type { WorkspaceFile } from "@/hooks/useWorkspaceChangedFiles";
 
@@ -25,6 +26,12 @@ import type { WorkspaceFile } from "@/hooks/useWorkspaceChangedFiles";
 // Mock returns read from mutable hoisted state so a single test can flip a
 // listing to "still loading" or swap in a larger set, without re-mocking the
 // module. ``resetWorkspaceMock`` (called in beforeEach) restores the defaults.
+const invitedAgents = vi.hoisted(() => ({
+  entries: [] as { id: string; title: string; isSubagent: boolean }[],
+}));
+vi.mock("@/hooks/useAgentMentions", () => ({
+  useAgentMentions: () => ({ entries: invitedAgents.entries, loading: false, error: false }),
+}));
 const ws = vi.hoisted(() => ({
   rootEntries: [] as unknown[],
   srcEntries: [] as unknown[],
@@ -43,6 +50,7 @@ const SRC_ENTRIES: WorkspaceFile[] = [
   { path: "src/client.ts", name: "client.ts", type: "file", bytes: 10, modified_at: null },
 ];
 function resetWorkspaceMock() {
+  invitedAgents.entries = [];
   ws.rootEntries = ROOT_ENTRIES;
   ws.srcEntries = SRC_ENTRIES;
   ws.rootLoading = false;
@@ -312,6 +320,57 @@ describe("Composer @-file-mention browser (native sessions)", () => {
   afterEach(() => {
     cleanup();
     vi.restoreAllMocks();
+  });
+
+  it("offers a registered agent in the @ popup and inserts its token", () => {
+    invitedAgents.entries = [{ id: "agent:reviewer", title: "Reviewer", isSubagent: false }];
+    renderWithTooltips(<Composer {...composerProps()} />);
+    type("@");
+    expect(screen.getByText("Agents", { exact: true })).toBeInTheDocument();
+    fireEvent.click(screen.getByTitle("Tag agent Reviewer"));
+    expect(textarea().value).toBe("@Reviewer ");
+    expect(tokens()).toEqual(["@Reviewer"]);
+  });
+
+  it("dispatches invited agents before sending the parent message", async () => {
+    invitedAgents.entries = [{ id: "agent:reviewer", title: "Reviewer", isSubagent: false }];
+    let complete!: (value: string) => void;
+    const dispatch = vi.spyOn(agentMentionApi, "dispatchAgentMentions").mockReturnValue(
+      new Promise((resolve) => {
+        complete = resolve;
+      }),
+    );
+    const onSend = vi.fn();
+    renderWithTooltips(<Composer {...composerProps({ onSend })} />);
+    type("@");
+    fireEvent.click(screen.getByTitle("Tag agent Reviewer"));
+    append("review the change");
+    fireEvent.submit(textarea().closest("form")!);
+    expect(dispatch).toHaveBeenCalledWith(
+      useChatStore.getState().conversationId,
+      expect.stringContaining("agent:reviewer"),
+      expect.any(Array),
+      expect.any(Map),
+    );
+    expect(onSend).not.toHaveBeenCalled();
+    await act(async () => complete("Child reviewer is working"));
+    expect(onSend).toHaveBeenCalledWith("Child reviewer is working", undefined);
+  });
+
+  it("keeps the draft if invited-agent dispatch fails", async () => {
+    invitedAgents.entries = [{ id: "agent:reviewer", title: "Reviewer", isSubagent: false }];
+    vi.spyOn(agentMentionApi, "dispatchAgentMentions").mockRejectedValue(
+      new Error("Agent access denied"),
+    );
+    const onSend = vi.fn();
+    renderWithTooltips(<Composer {...composerProps({ onSend })} />);
+    type("@");
+    fireEvent.click(screen.getByTitle("Tag agent Reviewer"));
+    append("review the change");
+    fireEvent.submit(textarea().closest("form")!);
+    expect(await screen.findByText("Agent access denied")).toBeInTheDocument();
+    expect(textarea().value).toContain("@Reviewer review the change");
+    expect(onSend).not.toHaveBeenCalled();
   });
 
   it("lists the root directory's folders and files when '@' is typed", () => {
