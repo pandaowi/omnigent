@@ -3433,7 +3433,7 @@ def register_core_routes(
                 "session-updates stream disconnected",
                 extra=debug_event("session_updates", phase="disconnected"),
             )
-            with contextlib.suppress(RuntimeError):
+            with contextlib.suppress(RuntimeError, WebSocketDisconnect):
                 await websocket.close()
 
     # ── Codex-native goal controls ───────────────────────────────

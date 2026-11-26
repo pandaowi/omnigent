@@ -60,7 +60,11 @@ it("creates and starts a child once, then supplies its real session reference", 
   expect(createSession).toHaveBeenCalledWith(
     "reviewer",
     [],
-    expect.objectContaining({ parentSessionId: "parent", subAgentName: null }),
+    expect.objectContaining({
+      parentSessionId: "parent",
+      subAgentName: null,
+      labels: expect.objectContaining({ "omnigent.agent_mention_name": "Reviewer" }),
+    }),
   );
   expect(result).toContain("id=child subagent=yes");
   expect(result).not.toContain("id=agent:reviewer");
@@ -116,4 +120,52 @@ it("dispatches agent assistance on HTTP origins without crypto.randomUUID", asyn
   await dispatchAgentMentions("parent", message, [target], records);
   expect(createSession).toHaveBeenCalledTimes(1);
   expect(postEvent).toHaveBeenCalledTimes(1);
+});
+
+it("gives repeated assignments unique child titles while retries keep their existing child", async () => {
+  const titles = new Set<string>();
+  vi.mocked(createSession).mockImplementation(async (_agent, _tags, options) => {
+    const title = options?.title || "";
+    if (titles.has(title)) throw new ApiError("Child title already exists", 409, "conflict");
+    titles.add(title);
+    return { id: `child-${titles.size}` } as Awaited<ReturnType<typeof createSession>>;
+  });
+  await dispatchAgentMentions("parent", message, [target], new Map());
+  const second: AgentMentionDispatches = new Map();
+  await dispatchAgentMentions("parent", message, [target], second);
+  await dispatchAgentMentions("parent", message, [target], second);
+  expect(titles.size).toBe(2);
+  expect(createSession).toHaveBeenCalledTimes(2);
+  expect(postEvent).toHaveBeenCalledTimes(2);
+});
+
+it("collapses identical agent copies while retaining different versions and preferring owned entries", async () => {
+  vi.mocked(authenticatedFetch).mockImplementation(async (input) => {
+    const owned = new URL(String(input), "https://example.test").searchParams.has("scope");
+    const agents = owned
+      ? [
+          { id: "mine", name: "leader", display_name: "Leader", bundle_digest: "same-bundle" },
+          { id: "copy", name: "leader", display_name: "Leader", bundle_digest: "same-bundle" },
+        ]
+      : [
+          {
+            id: "shared",
+            name: "leader",
+            display_name: "Leader",
+            bundle_digest: "same-bundle",
+            division_shared: true,
+          },
+          {
+            id: "different",
+            name: "leader",
+            display_name: "Leader",
+            bundle_digest: "other-bundle",
+          },
+          { id: "native", name: "codex-native-ui" },
+        ];
+    return new Response(JSON.stringify({ data: agents, has_more: false }));
+  });
+  const agents = await fetchMentionAgents(new AbortController().signal);
+  expect(agents.map((agent) => agent.id)).toEqual(["mine", "different"]);
+  expect(agents[0].source).toBe("My agent");
 });

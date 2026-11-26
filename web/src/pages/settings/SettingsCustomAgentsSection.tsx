@@ -552,11 +552,11 @@ export function SettingsCustomAgentsSection() {
           </section>
 
           <section
-            aria-label="Server & division agents"
+            aria-label="Server & assigned agents"
             data-settings-region="custom-agents-list:serverAgents"
           >
             <h2 className="mb-2 text-xs font-medium text-muted-foreground">
-              Server &amp; division agents
+              Server &amp; assigned agents
             </h2>
             {(viewTab === "single" ? builtins.filter((a) => !isTeam(a)) : builtins).length > 0 && (
               <div className="overflow-x-auto rounded-xl border border-border bg-card/30">

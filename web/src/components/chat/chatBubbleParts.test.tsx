@@ -5,7 +5,7 @@ import { ConversationScopeContext } from "@/components/chat/conversationScope";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ElicitationBlock } from "@/lib/blocks";
 import type { Bubble, RenderItem } from "@/lib/renderItems";
-import { SESSION_MENTION_HINT } from "@/lib/composerMentions";
+import { AGENT_ASSISTANCE_DISPATCH_NOTICE, SESSION_MENTION_HINT } from "@/lib/composerMentions";
 import { PEER_SESSION_MESSAGES_STORAGE_KEY } from "@/lib/peerSessionMessagePreferences";
 import { formatLocalReviewComments } from "@/lib/localReviewComments";
 import type { Comment } from "@/hooks/useComments";
@@ -436,6 +436,24 @@ describe("UserBubble messages from another session", () => {
     expect(screen.queryByTestId("collapsed-session-message")).not.toBeInTheDocument();
     expect(screen.queryByTestId("collapse-session-message")).not.toBeInTheDocument();
     expect(screen.getByTestId("user-message-content").textContent).toContain("full text");
+  });
+});
+
+describe("Dispatched agent message display", () => {
+  it("shows a readable mention instead of system transport text", () => {
+    const text = `[Session: "Reviewer" id=child subagent=yes] analyse this\n\n${SESSION_MENTION_HINT}\n\n${AGENT_ASSISTANCE_DISPATCH_NOTICE}`;
+    render(
+      <MemoryRouter>
+        <QueryClientProvider client={new QueryClient()}>
+          <BubbleView
+            bubble={{ kind: "user", itemId: "mention", content: [{ type: "input_text", text }] }}
+            isLastAssistant={false}
+          />
+        </QueryClientProvider>
+      </MemoryRouter>,
+    );
+    expect(screen.getByTestId("mention-pill")).toHaveTextContent("@Reviewer");
+    expect(screen.queryByText(/Tagged sessions|already been dispatched/)).toBeNull();
   });
 });
 

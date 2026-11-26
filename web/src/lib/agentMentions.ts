@@ -1,8 +1,13 @@
 /** Explicit composer delegation layered over the existing child-session API. */
+import { nativeCodingAgentForAgentName } from "./nativeCodingAgents";
 import { randomUUID } from "./randomUUID";
 import { authenticatedFetch } from "@/lib/identity";
 import { apiErrorFromResponse, createSession, postEvent, ApiError } from "@/lib/sessionsApi";
-import { sessionMentionMarker, type SessionMention } from "@/lib/composerMentions";
+import {
+  AGENT_ASSISTANCE_DISPATCH_NOTICE,
+  sessionMentionMarker,
+  type SessionMention,
+} from "@/lib/composerMentions";
 
 export const AGENT_MENTION_PREFIX = "agent:";
 export function isAgentMention(mention: SessionMention): boolean {
@@ -17,11 +22,16 @@ interface MentionAgent {
   instructions?: string | null;
   avatar?: string | null;
   harness?: string | null;
+  model?: string | null;
+  bundle_digest?: string | null;
+  division_shared?: boolean;
+  source?: "My agent" | "Assigned" | "Server";
 }
 
 export function isMentionableAgent(agent: MentionAgent): boolean {
   const text = `${agent.instructions || ""}\n${agent.description || ""}`;
   return (
+    !nativeCodingAgentForAgentName(agent.name) &&
     !agent.name.toLowerCase().includes("team") &&
     !/## Team Members & Responsibilities|### Role \d+:|multi-role agent team/i.test(text)
   );
@@ -38,7 +48,16 @@ export async function fetchMentionAgents(signal: AbortSignal): Promise<MentionAg
         const response = await authenticatedFetch(`/v1/agents?${params}`, { signal });
         if (!response.ok) throw await apiErrorFromResponse(response);
         const page = await response.json();
-        agents.push(...page.data, ...(page.shared_agents || []));
+        agents.push(
+          ...[...page.data, ...(page.shared_agents || [])].map((agent: MentionAgent) => ({
+            ...agent,
+            source: agent.division_shared
+              ? ("Assigned" as const)
+              : scope === "user"
+                ? ("My agent" as const)
+                : ("Server" as const),
+          })),
+        );
         if (!page.has_more || signal.aborted) return;
         if (!page.last_id || page.last_id === after)
           throw new Error("Agent catalog cursor did not advance");
@@ -48,14 +67,12 @@ export async function fetchMentionAgents(signal: AbortSignal): Promise<MentionAg
       return agents;
     }),
   );
-  return [
-    ...new Map(
-      catalogs
-        .flat()
-        .filter(isMentionableAgent)
-        .map((agent) => [agent.id, agent]),
-    ).values(),
-  ];
+  const unique = new Map<string, MentionAgent>();
+  for (const agent of catalogs.flat().filter(isMentionableAgent)) {
+    const key = agent.bundle_digest ? `${agent.name}:${agent.bundle_digest}` : agent.id;
+    if (!unique.has(key)) unique.set(key, agent);
+  }
+  return [...unique.values()];
 }
 
 interface DispatchRecord {
@@ -98,8 +115,12 @@ export async function dispatchAgentMentions(
         const child = await createSession(mention.id.slice(AGENT_MENTION_PREFIX.length), [], {
           parentSessionId: parentId,
           subAgentName: null,
-          title: `ui:${mention.title.slice(0, 120)}:Mention assistance`,
-          labels: { "omnigent.agent_mention": "true" },
+          title: `ui:${mention.title.slice(0, 120)}:Mention assistance ${record.stableId}`,
+          labels: {
+            "omnigent.agent_mention": "true",
+            "omnigent.agent_mention_name": mention.title,
+            ...(mention.avatar ? { "omnigent.agent_mention_avatar": mention.avatar } : {}),
+          },
         });
         record.childId = child.id;
         record.uncertain = false;
@@ -132,8 +153,5 @@ export async function dispatchAgentMentions(
     const childMention = { ...mention, id: record.childId, isSubagent: true };
     result = result.replaceAll(sessionMentionMarker(mention), sessionMentionMarker(childMention));
   }, Promise.resolve());
-  return (
-    result +
-    "\n\nAgent assistance has already been dispatched to the tagged child sessions. Their results return to this chat’s inbox; no additional assignment is needed."
-  );
+  return `${result}\n\n${AGENT_ASSISTANCE_DISPATCH_NOTICE}`;
 }

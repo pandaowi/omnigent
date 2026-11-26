@@ -68,6 +68,7 @@ import { RunningDot } from "@/components/RunningDot";
 import { formatMessageTimestamp } from "@/lib/relativeTime";
 import { cn } from "@/lib/utils";
 import { readableSentText, replaceSentMentions } from "@/lib/composerMentions";
+import { AgentAssistanceSummary } from "./AgentAssistanceSummary";
 import { mentionPillMarkdown } from "@/lib/mentionPills";
 import { splitSessionMessageOrigin, type SessionMessageOrigin } from "@/lib/sessionMessageOrigin";
 import { useSessionLabel } from "@/hooks/useSessionLabel";
@@ -1276,6 +1277,10 @@ function UserBubble({ bubble }: { bubble: Extract<Bubble, { kind: "user" }> }) {
                     )}
                   </>
                 )}
+                <AgentAssistanceSummary
+                  text={userMessageBody(bubble.content)}
+                  parentId={sessionId ?? null}
+                />
               </MessageContent>
             )}
           </div>

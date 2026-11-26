@@ -1467,8 +1467,9 @@ def _format_subagent_wake_notice(*, agent: str, title: str, status: str, pending
         sys_read_inbox to collect.]"``.
     """
     noun = "result" if pending == 1 else "results"
+    identity = f"{agent}/{title}" if title else agent
     return (
-        f"[System: sub-agent {agent}/{title} finished ({status}) — "
+        f"[System: sub-agent {identity} finished ({status}) — "
         f"{pending} {noun} waiting in inbox. Call sys_read_inbox to collect.]"
     )
 

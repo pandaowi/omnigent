@@ -1,5 +1,7 @@
 # Arsitektur Coding & Multi-Runner Omnigent dengan Coder Workspace
 
+> **Panduan pembacaan — 26 November 2026:** dokumen ini memuat topologi, perintah, dan roadmap historis. Untuk status kerja/pengiriman terbaru yang tercatat, baca [AGENT_HANDOFF.md](AGENT_HANDOFF.md); untuk fitur fork dan batas upstream, baca [CUSTOM_FEATURES.md](CUSTOM_FEATURES.md). Parameter deployment mengikuti [AGENTS.md](../AGENTS.md). Contoh production di bawah bukan bukti rilis terbaru sudah terpasang: production masih ditunda. Verifikasi ulang perintah historis sebelum digunakan.
+
 Dokumentasi ini merangkum arsitektur, cara kerja, instalasi kustom, port forwarding, dan konfigurasi auto-start runner untuk ekosistem **Omnigent** yang terintegrasi dengan **Coder Workspaces** (termasuk runner general `omnigent-demo2` dan runner khusus framework `frappe-dev`).
 
 ---
@@ -439,7 +441,7 @@ docker exec -i omnigent-labs-postgres-1 psql -U omnigent -d omnigent -c "SELECT 
 ## 11. Detail Penambahan & Modifikasi Fitur dari Source Asli (Upstream Omnigent v0.21.0 & v0.22.0)
 
 > 📘 **Dokumentasi Lengkap Perubahan Versi (Changelog):**  
-> Untuk perbandingan rinci antara upstream origin `v0.21.0 ➔ v0.22.0` (Major, Minor, Bug Fixes) dan seluruh layer kustom platform IPLabs, baca: [VERSION_CHANGELOG.md](file:///Users/tantowi/Development/omnigent/VERSION_CHANGELOG.md).
+> Untuk perbandingan rinci antara upstream origin `v0.21.0 ➔ v0.22.0` (Major, Minor, Bug Fixes) dan seluruh layer kustom platform IPLabs, baca: [VERSION_CHANGELOG.md](VERSION_CHANGELOG.md).
 
 Platform ini dibangun di atas rilis resmi upstream Omnigent dan telah di-upgrade ke basis **v0.22.0** (`v0.22.0-iplabs.1` pada branch `upgrade/v0.22.0-with-custom-features`), dengan tetap mempertahankan 5 pilar inovasi kustom kita:
 

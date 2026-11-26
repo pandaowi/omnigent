@@ -54,6 +54,7 @@ from omnigent.server.schemas import (
     AgentList,
     AgentObject,
     AgentSquadRequest,
+    AgentUserAssignment,
     ErrorResponse,
     MCPServerSummary,
     SkillSummary,
@@ -156,11 +157,18 @@ def _to_agent_object(agent: Agent, agent_cache: AgentCache) -> AgentObject:
             agent.id,
             exc_info=True,
         )
+    digest = agent.bundle_location.rsplit("/", 1)[-1]
+    bundle_digest = (
+        digest
+        if len(digest) == 64 and all(char in "0123456789abcdef" for char in digest)
+        else None
+    )
     return AgentObject(
         id=agent.id,
         name=agent.name,
         display_name=display_name,
         avatar=avatar,
+        bundle_digest=bundle_digest,
         version=agent.version,
         description=description,
         instructions=instructions,
@@ -409,6 +417,27 @@ def create_builtin_agents_router(
         except ValueError:
             raise HTTPException(status_code=404, detail="Division not found") from None
         return AgentDivisionAssignment(division_ids=ids)
+
+    @router.get("/agents/{agent_id}/users")
+    async def get_agent_users(request: Request, agent_id: str) -> AgentUserAssignment:
+        await require_assignment_admin(request, agent_id)
+        return AgentUserAssignment(
+            user_ids=await asyncio.to_thread(org_store.get_agent_users, agent_id) or []
+        )
+
+    @router.put("/agents/{agent_id}/users")
+    async def assign_agent_users(
+        request: Request, agent_id: str, body: AgentUserAssignment
+    ) -> AgentUserAssignment:
+        agent = await require_assignment_admin(request, agent_id)
+        assert agent.created_by is not None
+        try:
+            ids = await asyncio.to_thread(
+                org_store.set_agent_users, agent_id, body.user_ids, agent.created_by
+            )
+        except ValueError:
+            raise HTTPException(status_code=404, detail="User not found") from None
+        return AgentUserAssignment(user_ids=ids)
 
     def require_user_agents() -> None:
         if not agent_store.supports_user_agents:

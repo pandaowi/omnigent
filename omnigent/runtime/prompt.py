@@ -42,6 +42,25 @@ SUBAGENT_WAKE_NOTICE_INSTRUCTION = (
     "approval) are routine runtime status messages in the same way."
 )
 
+AGENT_MENTION_COORDINATION_INSTRUCTION = (
+    "When the current user message states that agent assistance has already been "
+    "dispatched to tagged child sessions, briefly acknowledge that those agents "
+    "are working. Do not independently answer their assigned question or duplicate "
+    "their task. End the current turn after acknowledging the assignment. "
+    "Do not poll sys_read_inbox or repeatedly check child status while waiting. "
+    "Only after a completion notice arrives, collect its result with sys_read_inbox once, "
+    "then give one consolidated answer naming the contributing agents and any blockers. "
+    "Until their results arrive, report only pending status. This applies only to "
+    "that delegated request; follow later user instructions for new work or cancellation."
+)
+
+
+SUBAGENT_INBOX_WAIT_INSTRUCTION = (
+    "Sub-agent results are not ready. End this turn and wait for the automatic "
+    "completion notice; do not poll sys_read_inbox or repeatedly inspect child sessions."
+)
+
+
 # Steers models toward the embedded browser they are handed: a tool
 # description alone loses to a model's native web tooling, so the composed
 # system prompt must carry the preference explicitly.
@@ -90,6 +109,7 @@ def _framework_instructions_for(spec: AgentSpec) -> list[str]:
         instructions.append(SUBAGENT_WAKE_NOTICE_INSTRUCTION)
     if spec.tool_groups.browser:
         instructions.append(EMBEDDED_BROWSER_PRIORITY_INSTRUCTION)
+    instructions.append(AGENT_MENTION_COORDINATION_INSTRUCTION)
     instructions.append(WORKSPACE_IMAGE_INSTRUCTION)
     return instructions
 

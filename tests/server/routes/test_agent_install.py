@@ -1339,3 +1339,91 @@ async def test_runner_never_expands_an_installed_agents_variables(
 
     assert contents.status_code == 200, contents.text
     assert contents.headers["X-Agent-Session-Scoped"] == "true"
+
+
+async def test_direct_account_agent_access_is_read_only_revocable_and_additive(
+    agent_store,
+    artifact_store,
+    conversation_store,
+    tmp_path,
+) -> None:
+    from omnigent.errors import OmnigentError
+    from omnigent.server.organization_store import get_organization_store
+    from omnigent.server.routes._session_create_validation import validate_session_agent
+    from omnigent.stores.permission_store.sqlalchemy_store import SqlAlchemyPermissionStore
+
+    permissions = SqlAlchemyPermissionStore(agent_store.storage_location)
+    for user in ("alice@example.com", "bob@example.com", "other@example.test"):
+        permissions.ensure_user(user)
+    permissions.set_admin("alice@example.com", True)
+    app = _app(
+        agent_store,
+        artifact_store,
+        tmp_path,
+        UnifiedAuthProvider(source="header", local_single_user=False),
+        conversation_store,
+        permissions,
+    )
+    organizations = get_organization_store()
+    organizations.create_organization("Engineering", "alice@example.com", org_id="engineering")
+    organizations.add_org_member("engineering", "other@example.test")
+    other = {"X-Forwarded-Email": "other@example.test"}
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        source = (await _install(client, ALICE, "assigned-agent")).json()["id"]
+        path = f"/v1/agents/{source}"
+        assert (
+            await client.put(path + "/users", headers=BOB, json={"user_ids": ["bob@example.com"]})
+        ).status_code == 403
+        assert (
+            await client.put(
+                path + "/users", headers=ALICE, json={"user_ids": ["missing@example.test"]}
+            )
+        ).status_code == 404
+        response = await client.put(
+            path + "/users", headers=ALICE, json={"user_ids": ["bob@example.com"]}
+        )
+        assert response.status_code == 200, response.text
+        assert (await client.get(path + "/users", headers=ALICE)).json()["user_ids"] == [
+            "bob@example.com"
+        ]
+        assert [
+            agent["id"]
+            for agent in (await client.get("/v1/agents", headers=BOB)).json()["shared_agents"]
+        ] == [source]
+        assert (await client.get(path, headers=BOB)).status_code == 200
+        assert (await client.get(path, headers=other)).status_code == 404
+        assert (
+            await client.patch(path, headers=BOB, json={"model": "another-model"})
+        ).status_code == 404
+        assert (await client.get(path + "/config", headers=BOB)).status_code == 404
+        assert (
+            await validate_session_agent(
+                user_id="bob@example.com",
+                agent_id=source,
+                agent_store=agent_store,
+                permission_store=permissions,
+                conversation_store=conversation_store,
+            )
+        ).id == source
+        await client.put(
+            path + "/divisions", headers=ALICE, json={"division_ids": ["engineering"]}
+        )
+        await client.put(path + "/users", headers=ALICE, json={"user_ids": []})
+        shared = conversation_store.create_conversation(agent_id=source, title="Shared work")
+        permissions.grant("bob@example.com", shared.id, 2)
+        assert (await client.get(path, headers=BOB)).status_code == 404
+        with pytest.raises(OmnigentError):
+            await validate_session_agent(
+                user_id="bob@example.com",
+                agent_id=source,
+                agent_store=agent_store,
+                permission_store=permissions,
+                conversation_store=conversation_store,
+            )
+        assert (await client.get(path, headers=other)).status_code == 200
+        await client.put(path + "/users", headers=ALICE, json={"user_ids": ["bob@example.com"]})
+        await client.put(path + "/divisions", headers=ALICE, json={"division_ids": []})
+        assert (await client.get(path, headers=BOB)).status_code == 200
+        assert (await client.get(path, headers=other)).status_code == 404

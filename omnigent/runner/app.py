@@ -2674,7 +2674,10 @@ def create_runner_app(
                     raw_agent_name = body.get("agent_name")
                     if isinstance(raw_agent_name, str) and raw_agent_name:
                         agent_name = raw_agent_name
-                    wrapper_label = wrapper_label_from_labels(body.get("labels"))
+                    labels = body.get("labels") or {}
+                    if labels.get("omnigent.agent_mention") == "true":
+                        agent_name = labels.get("omnigent.agent_mention_name") or agent_name
+                    wrapper_label = wrapper_label_from_labels(labels)
             except Exception:  # noqa: BLE001 — best-effort; created_at falls back to wall time
                 pass
             snapshot = _SessionSnapshot(
@@ -2777,6 +2780,11 @@ def create_runner_app(
             agent_id=agent_id,
             sub_agent_name=envelope.sub_agent_name,
             parent_session_id=snapshot.parent_session_id,
+            agent_name=(
+                snapshot.labels.get("omnigent.agent_mention_name")
+                if snapshot.labels.get("omnigent.agent_mention") == "true"
+                else None
+            ),
             wrapper_label=wrapper_label_from_labels(snapshot.labels),
         )
         _session_start_cache[session_id] = float(snapshot.created_at)

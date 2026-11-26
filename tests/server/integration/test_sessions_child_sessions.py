@@ -3107,3 +3107,24 @@ async def test_child_sessions_descendants_breaks_timestamp_ties_like_a_walk(
     kept = _limit_children_per_parent(body["data"], session["id"], 1)
     walked = await _walk_levels(client, session["id"], 3, limit=1)
     assert [(row["id"], row["parent_id"]) for row in kept] == walked
+
+
+async def test_mention_child_keeps_unique_dispatch_key_out_of_display(
+    client: httpx.AsyncClient, db_uri: str
+) -> None:
+    session = await _create_parent_session(client)
+    store = SqlAlchemyConversationStore(db_uri)
+    child = _seed_child(
+        conv_store=store,
+        parent_id=session["id"],
+        title="ui:Reviewer:Mention assistance unique-dispatch",
+        agent_id=session["agent_id"],
+    )
+    store.set_labels(
+        child.id, {"omnigent.agent_mention": "true", "omnigent.agent_mention_name": "Reviewer"}
+    )
+    response = await client.get(f"/v1/sessions/{session['id']}/child_sessions")
+    row = response.json()["data"][0]
+    assert row["title"] == "Reviewer: Mention assistance"
+    assert row["tool"] == "Reviewer"
+    assert row["session_name"] == "Mention assistance"

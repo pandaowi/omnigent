@@ -1148,3 +1148,29 @@ def test_projects_changed_event_forwards_to_client(
         sessions_routes.user_session_stream.publish(ALICE, {"type": "projects_changed"})
         frame = _recv_until(ws, {"projects_changed"})
         assert frame["type"] == "projects_changed"
+
+
+def test_disconnect_during_close_allows_a_fresh_snapshot(
+    app: FastAPI,
+    stores,
+    fast_rescan: None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from starlette.websockets import WebSocket
+
+    async def disconnected_close(
+        self: WebSocket, code: int = 1000, reason: str | None = None
+    ) -> None:
+        raise WebSocketDisconnect(code=1006)
+
+    monkeypatch.setattr(WebSocket, "close", disconnected_close)
+    session_id = _seed_session(stores, owner=ALICE, title="Before reconnect")
+    client = TestClient(app)
+    for expected in ("Before reconnect", "After reconnect"):
+        with client.websocket_connect(
+            "/v1/sessions/updates", headers={"X-Forwarded-Email": ALICE}
+        ) as ws:
+            ws.send_json({"type": "watch", "session_ids": [session_id]})
+            frame = _recv_until(ws, {"snapshot"})
+            assert frame["items"][0]["title"] == expected
+        stores[0].update_conversation(session_id, title="After reconnect")

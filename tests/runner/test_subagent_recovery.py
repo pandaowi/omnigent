@@ -533,7 +533,10 @@ async def test_stale_server_dispatch_cannot_finish_a_newer_waiting_turn() -> Non
 
 
 @pytest.mark.asyncio
-async def test_user_invited_child_delivers_results_to_parent_inbox_once() -> None:
+@pytest.mark.parametrize("cached_name", ["Reviewer", None])
+async def test_user_invited_child_delivers_results_to_parent_inbox_once(
+    cached_name: str | None,
+) -> None:
     from types import SimpleNamespace
 
     async def snapshot(session_id: str) -> Any:
@@ -541,17 +544,25 @@ async def test_user_invited_child_delivers_results_to_parent_inbox_once() -> Non
         return SimpleNamespace(
             parent_session_id=_PARENT,
             sub_agent_name=None,
-            agent_name="reviewer",
+            agent_name=cached_name,
+            agent_id="registered-reviewer",
             wrapper_label=None,
         )
 
     def remote(request: httpx.Request) -> httpx.Response:
-        raise AssertionError(f"unexpected request: {request.url}")
+        assert request.url.path == "/v1/agents/registered-reviewer"
+        return httpx.Response(200, json={"name": "reviewer", "display_name": "Reviewer"})
 
     async with _recovery_harness(remote, snapshot) as harness:
         subagent_work._session_inboxes_ref[_PARENT] = asyncio.Queue()
         entry = await harness.recovery.ensure_subagent_work_entry(_CHILD)
         assert entry is not None and entry.parent_session_id == _PARENT
+        assert entry.agent == "Reviewer"
+        notice = subagent_work._format_subagent_wake_notice(
+            agent=entry.agent, title=entry.title, status="completed", pending=1
+        )
+        assert "sub-agent Reviewer finished" in notice
+        assert "Reviewer/" not in notice
         assert subagent_work._child_session_parents[_CHILD].parent_id == _PARENT
         result = subagent_work.mark_subagent_work_terminal(
             _CHILD, status="completed", output="Review complete", confirmed_completion=True
@@ -563,3 +574,24 @@ async def test_user_invited_child_delivers_results_to_parent_inbox_once() -> Non
         )
         assert not repeated.delivered_now
         assert harness.drain() == []
+
+
+@pytest.mark.asyncio
+async def test_empty_inbox_for_pending_child_explains_automatic_wake() -> None:
+    from omnigent.runner.tool_dispatch import _drain_inbox
+    from omnigent.runtime.prompt import SUBAGENT_INBOX_WAIT_INSTRUCTION
+
+    entry = subagent_work.register_subagent_work(
+        parent_session_id=_PARENT, child_session_id=_CHILD, agent="Reviewer", title="Review"
+    )
+    try:
+        result = await _drain_inbox(asyncio.Queue(), conversation_id=_PARENT)
+        assert SUBAGENT_INBOX_WAIT_INSTRUCTION in result
+        assert "End this turn" in result
+        assert entry.status not in subagent_work._SUBAGENT_TERMINAL_STATUSES
+        assert (
+            await _drain_inbox(asyncio.Queue(), conversation_id="another-parent")
+            == "Inbox is empty — no completed tasks."
+        )
+    finally:
+        subagent_work.unregister_subagent_work(_CHILD)

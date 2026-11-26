@@ -13,7 +13,7 @@ from sqlalchemy import BigInteger, ForeignKey, Integer, String, Text, delete, se
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Mapped, Session, mapped_column
 
-from omnigent.db.db_models import OmnigentBase, Uuid16, current_workspace_id
+from omnigent.db.db_models import OmnigentBase, SqlUser, Uuid16, current_workspace_id
 from omnigent.db.utils import get_or_create_engine, make_named_managed_session_maker, now_epoch
 from omnigent.models.model_fallbacks import NATIVE_ANTIGRAVITY_MODELS
 
@@ -116,6 +116,18 @@ class SqlAgentDivisionAccess(OmnigentBase):
     assigned_by: Mapped[str] = mapped_column(String(128), nullable=False)
 
 
+class SqlAgentUserAccess(OmnigentBase):
+    """Explicit account use grants remain separate from agent ownership."""
+
+    __tablename__ = "agent_user_access"
+    workspace_id: Mapped[int] = mapped_column(
+        BigInteger, primary_key=True, default=current_workspace_id
+    )
+    agent_id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    user_ids: Mapped[str] = mapped_column(Text, nullable=False)
+    assigned_by: Mapped[str] = mapped_column(String(128), nullable=False)
+
+
 class OrganizationStore:
     """Store for managing organizations and host permissions."""
 
@@ -145,6 +157,7 @@ class OrganizationStore:
                         SqlOrganizationHostAssignment,
                         SqlOrganizationInvite,
                         SqlAgentDivisionAccess,
+                        SqlAgentUserAccess,
                     )
                 ],
                 checkfirst=True,
@@ -182,12 +195,48 @@ class OrganizationStore:
                 row.assigned_by = assigned_by
         return ids
 
+    def get_agent_users(self, agent_id: str) -> list[str] | None:
+        with self._agent_session("read_account_publication") as session:
+            row = session.get(SqlAgentUserAccess, (current_workspace_id(), agent_id))
+            return json.loads(row.user_ids) if row else None
+
+    def set_agent_users(self, agent_id: str, user_ids: list[str], assigned_by: str) -> list[str]:
+        ids = sorted(set(user_ids))
+        with self._agent_session("publish_to_accounts") as session:
+            found = set(
+                session.scalars(
+                    select(SqlUser.id).where(
+                        SqlUser.workspace_id == current_workspace_id(),
+                        SqlUser.deleted_at.is_(None),
+                        SqlUser.id.in_(ids),
+                    )
+                )
+            )
+            if found != set(ids):
+                raise ValueError("User not found")
+            row = session.get(SqlAgentUserAccess, (current_workspace_id(), agent_id))
+            if row is None:
+                session.add(
+                    SqlAgentUserAccess(
+                        agent_id=agent_id, user_ids=json.dumps(ids), assigned_by=assigned_by
+                    )
+                )
+            else:
+                row.user_ids = json.dumps(ids)
+                row.assigned_by = assigned_by
+        return ids
+
     def agent_division_access(self, agent_id: str, user_id: str | None) -> tuple[bool, bool]:
         with self._agent_session("authorize_use") as session:
             row = session.get(SqlAgentDivisionAccess, (current_workspace_id(), agent_id))
-            if row is None:
+            direct = session.get(SqlAgentUserAccess, (current_workspace_id(), agent_id))
+            if row is None and direct is None:
                 return False, False
-            divisions = json.loads(row.division_ids)
+            if user_id and direct and user_id in json.loads(direct.user_ids):
+                user = session.get(SqlUser, (current_workspace_id(), user_id))
+                if user is not None and user.deleted_at is None:
+                    return True, True
+            divisions = json.loads(row.division_ids) if row else []
             allowed = bool(
                 user_id
                 and session.scalar(
@@ -217,18 +266,27 @@ class OrganizationStore:
                     .where(SqlOrganizationMember.user_id == user_id)
                 )
             )
-            if not divisions:
-                return []
             policies = session.scalars(
                 select(SqlAgentDivisionAccess).where(
                     SqlAgentDivisionAccess.workspace_id == current_workspace_id()
                 )
             )
-            return sorted(
+            assigned = {
                 row.agent_id
                 for row in policies
                 if divisions.intersection(json.loads(row.division_ids))
+            }
+            direct = session.scalars(
+                select(SqlAgentUserAccess).where(
+                    SqlAgentUserAccess.workspace_id == current_workspace_id()
+                )
             )
+            user = session.get(SqlUser, (current_workspace_id(), user_id))
+            if user is not None and user.deleted_at is None:
+                assigned.update(
+                    row.agent_id for row in direct if user_id in json.loads(row.user_ids)
+                )
+            return sorted(assigned)
 
     def remove_agent_divisions(self, agent_id: str) -> None:
         with self._agent_session("remove_publication") as session:
@@ -236,6 +294,13 @@ class OrganizationStore:
                 delete(SqlAgentDivisionAccess).where(
                     SqlAgentDivisionAccess.workspace_id == current_workspace_id(),
                     SqlAgentDivisionAccess.agent_id == agent_id,
+                )
+            )
+
+            session.execute(
+                delete(SqlAgentUserAccess).where(
+                    SqlAgentUserAccess.workspace_id == current_workspace_id(),
+                    SqlAgentUserAccess.agent_id == agent_id,
                 )
             )
 

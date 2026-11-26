@@ -12,6 +12,7 @@ from omnigent.runner.subagent_work import (
 )
 from omnigent.runtime.mcp_tool_result import encode_mcp_image_result
 from omnigent.runtime.prompt import (
+    AGENT_MENTION_COORDINATION_INSTRUCTION,
     EMBEDDED_BROWSER_PRIORITY_INSTRUCTION,
     SUBAGENT_WAKE_NOTICE_INSTRUCTION,
     SUBAGENT_WAKE_NOTICE_SHAPE,
@@ -26,8 +27,12 @@ from omnigent.runtime.prompt import (
 from omnigent.spec import AgentSpec
 from tests._image_fixtures import _TINY_PNG_BASE64
 
-_DEFAULT_FRAMEWORK_INSTRUCTIONS = (
-    f"{EMBEDDED_BROWSER_PRIORITY_INSTRUCTION}\n\n{WORKSPACE_IMAGE_INSTRUCTION}"
+_DEFAULT_FRAMEWORK_INSTRUCTIONS = "\n\n".join(
+    (
+        EMBEDDED_BROWSER_PRIORITY_INSTRUCTION,
+        AGENT_MENTION_COORDINATION_INSTRUCTION,
+        WORKSPACE_IMAGE_INSTRUCTION,
+    )
 )
 _SAMPLE_FRAMEWORK_INSTRUCTION = "Framework instruction for testing build_instructions_nullable."
 
@@ -444,11 +449,17 @@ def test_browser_guidance_omitted_when_browser_group_disabled() -> None:
     """
     spec = _spec("You are a helpful assistant.", browser=False)
     assert build_instructions_nullable(spec, None, []) == (
-        f"You are a helpful assistant.\n\n{WORKSPACE_IMAGE_INSTRUCTION}"
+        "\n\n".join(
+            (
+                "You are a helpful assistant.",
+                AGENT_MENTION_COORDINATION_INSTRUCTION,
+                WORKSPACE_IMAGE_INSTRUCTION,
+            )
+        )
     )
     assert (
         build_instructions_nullable(_spec(None, browser=False), None, [])
-        == WORKSPACE_IMAGE_INSTRUCTION
+        == f"{AGENT_MENTION_COORDINATION_INSTRUCTION}\n\n{WORKSPACE_IMAGE_INSTRUCTION}"
     )
 
 
@@ -457,7 +468,13 @@ def test_browser_group_disabled_keeps_wake_notice_for_spawning_agent() -> None:
     wake notice still rides its own dispatch gate."""
     spec = _spec(None, spawn=True, browser=False)
     result = build_instructions_nullable(spec, None, [])
-    assert result == f"{SUBAGENT_WAKE_NOTICE_INSTRUCTION}\n\n{WORKSPACE_IMAGE_INSTRUCTION}"
+    assert result == "\n\n".join(
+        (
+            SUBAGENT_WAKE_NOTICE_INSTRUCTION,
+            AGENT_MENTION_COORDINATION_INSTRUCTION,
+            WORKSPACE_IMAGE_INSTRUCTION,
+        )
+    )
     assert EMBEDDED_BROWSER_PRIORITY_INSTRUCTION not in result
 
 

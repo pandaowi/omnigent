@@ -467,6 +467,7 @@ class AgentObject(BaseModel):
     name: str
     display_name: str | None = None
     avatar: str | None = None
+    bundle_digest: str | None = None
     division_shared: bool = False
     version: int = 1
     description: str | None = None
@@ -515,6 +516,11 @@ class AgentDivisionAssignment(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
     division_ids: list[Annotated[str, Field(min_length=1, max_length=64)]] = Field(max_length=50)
+
+
+class AgentUserAssignment(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    user_ids: list[Annotated[str, Field(min_length=1, max_length=128)]] = Field(max_length=100)
 
 
 # ── Session Policies ───────────────────────────────────────────

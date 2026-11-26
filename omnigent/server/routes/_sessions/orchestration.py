@@ -12862,6 +12862,29 @@ async def _create_session_from_existing_agent(
             conversation_store.get_conversation, body.parent_session_id
         )
         if (
+            body.labels.get(AGENT_MENTION_LABEL) == "true"
+            and _parent_for_routing is not None
+            and _parent_for_routing.host_id
+        ):
+            from omnigent.server.auth import LEVEL_EDIT
+
+            await _require_access(
+                user_id, body.parent_session_id, LEVEL_EDIT, permission_store, conversation_store
+            )
+            parent_client, _parent_for_routing = await ensure_runner_connected(
+                session_id=body.parent_session_id,
+                conv=_parent_for_routing,
+                app_state=request.app.state,
+                conversation_store=conversation_store,
+                runner_router=runner_router,
+                request=request,
+            )
+            if parent_client is None:
+                raise OmnigentError(
+                    "The parent chat's Runner is unavailable; retry when it reconnects",
+                    code=ErrorCode.RUNNER_UNAVAILABLE,
+                )
+        if (
             _parent_for_routing is not None
             and subagent_routing_enabled(_parent_for_routing.subagent_routing_override)
             and auto_harness_session(_parent_for_routing)

@@ -162,6 +162,8 @@ export function rankMentionEntries<T extends { name: string; type: string }>(
 export interface SessionMention {
   /** Optional display avatar for registered agent choices. */
   avatar?: string;
+  /** Secondary catalog label for registered agent choices. */
+  subtitle?: string;
   /** Session id the agent passes to the ``sys_session_*`` tools. */
   id: string;
   /** Display title; ``"Untitled session"`` when the session has none. */
@@ -184,6 +186,11 @@ export const SESSION_MENTION_HINT =
   "[Tagged sessions: read with sys_session_get_history; if asked to message one, use " +
   "sys_session_send if it is your own subagent and that tool is available, " +
   "otherwise sys_session_message]";
+
+/** Dispatch metadata appended after tagged sessions, hidden in the transcript UI. */
+export const AGENT_ASSISTANCE_DISPATCH_NOTICE =
+  "Agent assistance has already been dispatched to the tagged child sessions. " +
+  "Their results return to this chat’s inbox; no additional assignment is needed.";
 
 // Characters that would break the bracketed, quoted marker shape.
 const SESSION_TITLE_UNSAFE_RE = /["[\]\r\n]+/g;
@@ -371,7 +378,12 @@ const SENT_HINT_PREFIX = "[Tagged sessions:";
 /** ``text`` without its trailing tool hint, or ``null`` when it has none. */
 function stripTrailingHint(text: string): string | null {
   // The hint is only ever appended at the very end; elsewhere it is user text.
-  const end = text.trimEnd();
+  let end = text.trimEnd();
+  const dispatchSuffix = `\n\n${AGENT_ASSISTANCE_DISPATCH_NOTICE}`;
+  if (end.endsWith(dispatchSuffix)) {
+    const candidate = end.slice(0, -dispatchSuffix.length).trimEnd();
+    if (/\[Session: "[^"\]]*" id=[A-Za-z0-9_:-]+ subagent=yes\]/.test(candidate)) end = candidate;
+  }
   const start = end.lastIndexOf(SENT_HINT_PREFIX);
   if (start < 0 || end.indexOf("]", start) !== end.length - 1) return null;
   return end.slice(0, start).trimEnd();
@@ -400,6 +412,17 @@ export function replaceSentMentions(
     if (!path || isAbsolutePath(path)) return "";
     return render({ kind: "file", path }) + trail;
   });
+}
+
+/** References for a composer-dispatched assistance request, without runtime instructions. */
+export function dispatchedAgentMentions(text: string): Extract<SentMention, { kind: "session" }>[] {
+  if (!text.trimEnd().endsWith(AGENT_ASSISTANCE_DISPATCH_NOTICE)) return [];
+  const mentions = new Map<string, Extract<SentMention, { kind: "session" }>>();
+  replaceSentMentions(text, (mention) => {
+    if (mention.kind === "session" && mention.isSubagent) mentions.set(mention.id, mention);
+    return "";
+  });
+  return [...mentions.values()];
 }
 
 /**

@@ -2,6 +2,8 @@
 
 Dokumen ini menyajikan perbandingan komprehensif antara **versi resmi upstream (Omnigent Origin)** dan **versi kustom platform kita (IPLabs Agent Platform)**, mulai dari rilis basis `v0.21.0` hingga upgrade terbaru **`v0.23.0-iplabs.1`**.
 
+> **Status dokumentasi 26 November 2026:** versi fork di bawah adalah identitas source, bukan konfirmasi versi production. Push terakhir ditolak hook; production ditunda atas keputusan user. Detail commit, working tree, development sync dan batas verifikasi ada di [AGENT_HANDOFF.md](AGENT_HANDOFF.md). Inventaris terpisah dari upstream ada di [CUSTOM_FEATURES.md](CUSTOM_FEATURES.md).
+
 ---
 
 ## 📌 1. Matriks Perbandingan Versi
@@ -168,21 +170,21 @@ Di atas fondasi upstream, kita membangun **5 pilar inovasi kustom** yang disesua
 
 ### A. Major Upgrades
 1. **Redesign Halaman Agents & Teams Mengikuti `charcoal-ui` + Tema Omnigent**
-   - **List View ([SettingsCustomAgentsSection.tsx](omnigent-repo/web/src/pages/settings/SettingsCustomAgentsSection.tsx)):** Tabel padat dengan status online, ikon harness asli (`ComposerAgentIcon`), avatar agent/squad (`AgentAvatar`), serta nama agent `whitespace-nowrap shrink-0` agar tidak terpotong.
-   - **3-Step Create Agent Wizard ([CreateAgentWizard.tsx](omnigent-repo/web/src/pages/settings/CreateAgentWizard.tsx)):** Halaman penuh dengan sticky header/footer:
+   - **List View ([SettingsCustomAgentsSection.tsx](../web/src/pages/settings/SettingsCustomAgentsSection.tsx)):** Tabel padat dengan status online, ikon harness asli (`ComposerAgentIcon`), avatar agent/squad (`AgentAvatar`), serta nama agent `whitespace-nowrap shrink-0` agar tidak terpotong.
+   - **3-Step Create Agent Wizard ([CreateAgentWizard.tsx](../web/src/pages/settings/CreateAgentWizard.tsx)):** Halaman penuh dengan sticky header/footer:
      1. *Choose runner*: Pencarian & daftar runner host yang dapat di-expand untuk memilih harness + indikator kesiapan.
      2. *Configure*: Avatar picker, nama bebas spasi, deskripsi, instruksi, MCP servers, dan live model picker.
      3. *Done*: Halaman konfirmasi agent siap pakai.
-   - **Multica-Style Create/Edit Squad ([CreateTeamPage.tsx](omnigent-repo/web/src/pages/settings/CreateTeamPage.tsx)):** Halaman penuh `.ui-header` + `.ui-card` + `.ui-field` + `.ui-savebar` untuk menugaskan **Leader Agent** dan **Additional Members** dari daftar single agent terdaftar (mengecualikan tim lain dan wrapper harness bawaan).
-   - **Native Sub-Agents Bundle ([agentBundle.ts](omnigent-repo/web/src/lib/agentBundle.ts)):** Pembuatan/edit Squad otomatis men-generate `tools.agents` dan folder `agents/<role>/config.yaml` + `AGENTS.md` nyata di dalam arsip `.tar.gz`.
+   - **Multica-Style Create/Edit Squad ([CreateTeamPage.tsx](../web/src/pages/settings/CreateTeamPage.tsx)):** Halaman penuh `.ui-header` + `.ui-card` + `.ui-field` + `.ui-savebar` untuk menugaskan **Leader Agent** dan **Additional Members** dari daftar single agent terdaftar (mengecualikan tim lain dan wrapper harness bawaan).
+   - **Native Sub-Agents Bundle ([agentBundle.ts](../web/src/lib/agentBundle.ts)):** Pembuatan/edit Squad otomatis men-generate `tools.agents` dan folder `agents/<role>/config.yaml` + `AGENTS.md` nyata di dalam arsip `.tar.gz`.
 2. **Dukungan `display_name`, `avatar`, `model`, dan `host_id` pada API Agent**
-   - [schemas.py](omnigent-repo/omnigent/server/schemas.py), [builtin_agents.py](omnigent-repo/omnigent/server/routes/builtin_agents.py), dan [agent_config.py](omnigent-repo/omnigent/server/agent_config.py) mengekspose `display_name`, `avatar` (dari `config.yaml` `params`), `model`, serta `host_id` ke `/v1/agents` dan `/v1/agents/{id}/config` tanpa migrasi DB.
-   - Seluruh tampilan (List, Detail, Picker, dan Chat Header [AgentInfo.tsx](omnigent-repo/web/src/components/AgentInfo.tsx)) menampilkan `display_name || name`, sedangkan `Identifier` di-generate otomatis dan disembunyikan dari form pembuatan.
+   - [schemas.py](../omnigent/server/schemas.py), [builtin_agents.py](../omnigent/server/routes/builtin_agents.py), dan [agent_config.py](../omnigent/server/agent_config.py) mengekspose `display_name`, `avatar` (dari `config.yaml` `params`), `model`, serta `host_id` ke `/v1/agents` dan `/v1/agents/{id}/config` tanpa migrasi DB.
+   - Seluruh tampilan (List, Detail, Picker, dan Chat Header [AgentInfo.tsx](../web/src/components/AgentInfo.tsx)) menampilkan `display_name || name`, sedangkan `Identifier` di-generate otomatis dan disembunyikan dari form pembuatan.
 
 ### B. Minor Upgrades & UX Improvements
-1. **Detail Agent & Editable Properties Rail ([AgentDetailView.tsx](omnigent-repo/web/src/pages/settings/AgentDetailView.tsx)):**
+1. **Detail Agent & Editable Properties Rail ([AgentDetailView.tsx](../web/src/pages/settings/AgentDetailView.tsx)):**
    - Layout 2 kolom (Overview kiri + Properties rail kanan) dengan edit inline untuk **Display name**, **Avatar**, **Runner** (picker 2 tingkat Host → Harness), dan **Model** (searchable picker).
-2. **Avatar Karakter Hewan & Ikon ([AgentAvatar.tsx](omnigent-repo/web/src/components/AgentAvatar.tsx)):**
+2. **Avatar Karakter Hewan & Ikon ([AgentAvatar.tsx](../web/src/components/AgentAvatar.tsx)):**
    - Tersedia 20 karakter hewan (`monkey`, `fox`, `lion`, `panda`, dll.) + 13 ikon garis SVG untuk Agent maupun Squad.
 3. **Konsistensi Terminologi `Runner`:**
    - Seluruh label UI menggunakan istilah **Runner** (menggantikan *Runtime*).
@@ -525,4 +527,119 @@ Version: `v0.23.0-iplabs.1` (maintenance release on the existing integration bra
 - Focused frontend release scenarios, including HTTP mention, UUID helper and navigation: **197 passed**.
 - Scheduled workspace regressions: **10 passed**.
 - Backend typing: zero errors. Frontend typing and lint run through required commit/push hooks.
-- Production database, application data and prior image were backed up before deployment. Production delivery uses the fork integration branch through Git.
+- Production database, application data and prior image were backed up during release preparation. The push was rejected by the required reference-policy hook; the application branch/image rollout did not proceed. The user deferred production and kept the fixes in development. Future production delivery is intended to use the fork integration branch through Git.
+
+
+## 15. Direct agent assignment and mention collaboration fixes (25 November 2026)
+
+Version: `v0.23.0-iplabs.1` (additive access controls and development fixes).
+
+| Area | Before | After |
+| --- | --- | --- |
+| Agent use grants | Division membership | Division membership or explicit user assignment; ownership and configuration remain separate |
+| Closed updates socket | Close can raise a disconnect traceback | Normal disconnect is absorbed and a reconnect receives a fresh snapshot |
+| Mention completion | Missing dispatch name renders a generic label and trailing slash | Persisted mention display name, metadata recovery fallback, and readable completion labels |
+| Parent response | Can answer before the mentioned agent finishes | Canonical framework guidance requests a brief acknowledgement followed by a consolidated result |
+
+### Major
+
+- Administrators can assign their registered agents or teams directly to individual users through a separate Assign users dialog. Division and user grants are additive and independently revocable.
+- Direct recipients can discover and use the agent, with existing Runner, model and workspace restrictions. They cannot edit or retrieve its configuration.
+
+### Minor
+
+- Shared-agent listings cover both direct assignments and divisions. Sharing a chat does not publish a managed agent to the recipient or bypass an explicit revocation.
+- Parent coordination remains in the runtime prompt composer; harness adapters only transport the composed instructions.
+
+### Fixes
+
+- WebSocket cleanup tolerates an already-disconnected client; existing client backoff and re-watch behavior is retained.
+- Mention labels survive session initialization and restart recovery; older invitations recover the display name from agent metadata when available.
+
+### QA
+
+- Focused backend WebSocket, recovery, prompt, agent access and enterprise RBAC scenarios: **164 passed**.
+- Focused frontend access assignment, mentions, reconnect and catalog scenarios: **52 passed**.
+- Backend and frontend type checks: **passed**, zero errors. Focused Ruff and Oxlint: **passed**.
+- Frontend build: **passed**, 4.37 seconds.
+- Development server and its supervised Runner receive backed-up file updates. No live model task or browser verification was started. Production and Git publishing remain deferred.
+
+
+## 16. Repeat mentions and parent Runner recovery (25 November 2026)
+
+Version: `v0.23.0-iplabs.1` (mention dispatch fixes).
+
+| Area | Before | After |
+| --- | --- | --- |
+| Repeated mention | Fixed child title can collide under the same parent | Each new dispatch uses its existing stable ID in the internal title; retries retain their child |
+| Stale parent binding | Child can inherit an offline Runner and fail after creation | Existing Runner recovery runs before persistence for host-bound mention parents |
+| Display | Internal uniqueness title | Mentioned agent and readable task label |
+
+### Major
+
+- No new execution queue or Runner protocol; reuses parent recovery and child authorization.
+
+### Minor
+
+- Recovering a host-bound parent requires edit access. An unavailable Runner fails before a new child is persisted.
+
+### Fixes
+
+- Prevents repeated mentions from failing the parent/title uniqueness constraint while preserving stable message IDs and ambiguous-delivery safeguards.
+
+### QA
+
+- Focused creation, recovery and display scenarios: **8 passed**; mention dispatch scenarios: **9 passed**.
+- Frontend/backend type checks: **passed**. Focused Ruff: no errors, with an existing malformed-noqa warning in the helpers module.
+- Development update uses backed-up source and UI synchronization; production remains deferred. Live model execution is observed only after the user resubmits their request.
+
+
+## 17. Readable agent assistance in chat (25 November 2026)
+
+Version: `v0.23.0-iplabs.1` (mention picker and delegated-work UX).
+
+| Area | Before | After |
+| --- | --- | --- |
+| Mention catalog | Identical owned/shared copies appear repeatedly | Same-name, same-digest copies collapse; distinct bundles remain selectable |
+| Sent message | Dispatch footer prevents marker restoration | Clickable mention and a task card; runtime hints stay out of visible/copy/edit text |
+| Task visibility | Technical session markers | Agent identity, existing task summary and shared live child status |
+| Waiting | Empty inbox can encourage repeated tool calls | Explicit end-turn guidance until automatic completion notification |
+
+### Major
+
+- Reuses existing mention pills, child-session cache, status classification and agent panel navigation for an assistance card in the user's message.
+
+### Minor
+
+- Catalog entries identify owned, assigned or server sources with harness/model context. Native harness wrappers and teams are excluded.
+- Deduplication uses the registered immutable bundle digest; it does not merge distinct versions or delete stored agents.
+
+### Fixes
+
+- The generated dispatch suffix and tagged-session hint are removed together for reading, copying and draft recall. User-authored literal text remains intact.
+- Pending child work adds canonical automatic-wake guidance to an empty inbox response; other empty-inbox results retain their existing behavior.
+
+### QA
+
+- Focused message rendering, status cards, mention parsing and catalog scenarios: **109 passed**.
+- Recovery, prompt and agent API scenarios: **131 passed**.
+- Frontend/backend type checks: **passed**, zero errors; focused Ruff and Oxlint: **passed**.
+- Frontend build: **passed**, 3.46 seconds. No browser or live model task was started.
+- Development receives backed-up UI/server updates and incremental Runner patches while idle. Production remains deferred.
+
+## 18. Dokumentasi handoff dan inventaris fork (26 November 2026)
+
+Versi source tetap `v0.23.0-iplabs.1`; perubahan ini hanya dokumentasi.
+
+### Perubahan
+
+- Menambahkan `CUSTOM_FEATURES.md`: memisahkan fondasi upstream, lapisan fork terdahulu, dan pengembangan terbaru; merinci kontrak bundle/squad, assignment, mention, progres serta titik integrasi yang perlu dijaga saat upgrade.
+- Menambahkan `AGENT_HANDOFF.md`: status commit dan working tree, penolakan push, production yang ditunda, sinkronisasi development/Runner, hasil QA historis, batas perilaku, dan langkah uji lanjutan.
+- Menautkan kedua dokumen dari `AGENTS.md` dan memberi penanda historis pada panduan arsitektur. Memperjelas bahwa persiapan backup production bukan keberhasilan rollout.
+- Menegaskan scheduler otomatis penuh setara Multica belum selesai; source, konfigurasi/data aplikasi, UI build dan instalasi Runner harus ditangani sebagai unit berbeda.
+
+### Verifikasi dan pengiriman
+
+- Memeriksa Git lokal dan rujukan file/dokumen; hasil QA aplikasi tetap merujuk run sebelumnya, bukan tes ulang pada tanggal dokumentasi ini.
+- Tidak ada perubahan aplikasi, build, browser verification, deployment, commit atau push dalam pekerjaan dokumentasi ini.
+- Salinan changelog di direktori induk diperbarui bersama dokumen ini.

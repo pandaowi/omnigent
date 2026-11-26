@@ -62,6 +62,13 @@ Whenever any agent performs an upstream version upgrade, branch rebase/merge, or
 
 For full architecture details and changelog, see `docs/ARCHITECTURE_AND_SETUP.md` and `docs/VERSION_CHANGELOG.md`.
 
+### Project handoff and upstream boundaries
+
+- Read [docs/AGENT_HANDOFF.md](docs/AGENT_HANDOFF.md) for the latest recorded work, delivery status, verification evidence, and outstanding tasks. Recheck Git and server state before treating a snapshot as current.
+- Read [docs/CUSTOM_FEATURES.md](docs/CUSTOM_FEATURES.md) for the custom feature inventory, upstream integration points, access rules, and behavior that must survive upgrades.
+- The handoff records the user's decision to defer production. Development synchronization does not authorize production deployment or imply that local commits were pushed successfully.
+- Update these documents when their recorded behavior or delivery status changes. Keep historical QA results distinct from checks performed in the current task.
+
 ---
 
 ## Reuse and design

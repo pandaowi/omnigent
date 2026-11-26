@@ -41,6 +41,7 @@ export function useAgentMentions(query: string | null, currentAgentId?: string |
           title: agent.display_name?.trim() || agent.name,
           isSubagent: false,
           avatar: agent.avatar || undefined,
+          subtitle: [agent.source, agent.harness, agent.model].filter(Boolean).join(" · "),
         }))
     : [];
   return { entries, loading: enabled && loading, error: enabled && error };

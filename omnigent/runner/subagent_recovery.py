@@ -93,7 +93,16 @@ def build_subagent_recovery(
         parent_id = snapshot.parent_session_id
         if not parent_id or parent_id == conv_id:
             return None
-        agent = snapshot.sub_agent_name or snapshot.agent_name or "sub-agent"
+        agent = snapshot.sub_agent_name or snapshot.agent_name
+        if not agent and snapshot.agent_id:
+            try:
+                response = await server_client.get(f"/v1/agents/{snapshot.agent_id}")
+                if response.is_success:
+                    metadata = response.json()
+                    agent = metadata.get("display_name") or metadata.get("name")
+            except (httpx.HTTPError, ValueError):
+                _logger.debug("Could not recover invited agent display name", exc_info=True)
+        agent = agent or "sub-agent"
         register_child_session(
             conv_id,
             parent_session_id=parent_id,

@@ -57,3 +57,19 @@ def test_accepts_an_individual_agent() -> None:
         enforce_handler_allowlist=True,
     )
     validate_agent_mention(spec, parent_session_id="parent", sub_agent_name=None)
+
+
+def test_parent_prompt_coordinates_already_dispatched_agent_assistance() -> None:
+    from omnigent.runtime.prompt import AGENT_MENTION_COORDINATION_INSTRUCTION, build_instructions
+    from omnigent.spec import AgentSpec
+
+    instructions = build_instructions(
+        AgentSpec(spec_version=1, name="coordinator", instructions="Help the user"), None, []
+    )
+    assert instructions.index("Help the user") < instructions.index(
+        AGENT_MENTION_COORDINATION_INSTRUCTION
+    )
+    assert "Do not independently answer their assigned question" in instructions
+    assert "collect its result with sys_read_inbox once" in instructions
+    assert "Do not poll sys_read_inbox" in instructions
+    assert "End the current turn" in instructions

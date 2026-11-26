@@ -935,3 +935,51 @@ async def test_agent_mention_uses_child_authorization_and_rejects_teams(
         assert child.json()["parent_session_id"] == parent.json()["id"]
         denied = await project_create_client.post("/v1/sessions", json=body, headers=_headers(BOB))
         assert denied.status_code in (403, 404), denied.text
+
+
+@pytest.mark.parametrize("available", [True, False])
+async def test_mentioned_child_refreshes_parent_runner_before_persisting(
+    project_create_client: httpx.AsyncClient,
+    db_uri: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    available: bool,
+) -> None:
+    from dataclasses import replace
+    from unittest.mock import AsyncMock
+
+    from omnigent.server.routes._sessions import orchestration
+
+    LocalArtifactStore(str(tmp_path / "artifacts")).put(
+        f"{CUSTOM_AGENT_ID}/bundle", build_agent_bundle("project-custom")
+    )
+    parent = await project_create_client.post(
+        "/v1/sessions", json={"agent_id": CUSTOM_AGENT_ID}, headers=_headers()
+    )
+    store = SqlAlchemyConversationStore(db_uri)
+    parent_id = parent.json()["id"]
+    store.set_host_id(parent_id, "087b7cb7ac30abf4debfaa578d052ec6", workspace="/workspace")
+    original = store.get_conversation(parent_id)
+    assert original is not None
+    rebound = replace(original, runner_id="fresh-runner")
+    async with httpx.AsyncClient() as runner:
+        ensure = AsyncMock(return_value=(runner if available else None, rebound))
+        monkeypatch.setattr(orchestration, "ensure_runner_connected", ensure)
+        response = await project_create_client.post(
+            "/v1/sessions",
+            json={
+                "agent_id": CUSTOM_AGENT_ID,
+                "parent_session_id": parent_id,
+                "labels": {"omnigent.agent_mention": "true"},
+            },
+            headers=_headers(),
+        )
+    ensure.assert_awaited_once()
+    assert ensure.call_args.kwargs["conv"].id == parent_id
+    if available:
+        assert response.status_code == 201, response.text
+        child = store.get_conversation(response.json()["id"])
+        assert child is not None and child.runner_id == "fresh-runner"
+    else:
+        assert response.status_code == 503, response.text
+        assert store.list_conversations(parent_conversation_id=parent_id).data == []

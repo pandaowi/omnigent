@@ -11944,7 +11944,14 @@ def _child_session_summary_from_conversation(
     labels = labels_with_closed_status(raw_labels, conv.title)
     tool: str | None
     session_name: str | None
-    if _is_codex_native_subagent(conv):
+    if labels.get("omnigent.agent_mention") == "true":
+        tool = labels.get("omnigent.agent_mention_name") or "Agent"
+        session_name = (
+            "Mention assistance" if (display_title or "").startswith("ui:") else display_title
+        )
+        if (display_title or "").startswith("ui:"):
+            display_title = f"{tool}: Mention assistance"
+    elif _is_codex_native_subagent(conv):
         # Codex-native child: surface the Codex-assigned nickname/role as
         # ``tool`` and the raw thread id as ``session_name`` for correlation.
         tool = _codex_subagent_display_tool(labels)

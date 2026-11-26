@@ -321,3 +321,18 @@ describe("harnessSupportsFileMentions", () => {
     expect(harnessSupportsFileMentions(null, declared)).toBe(false);
   });
 });
+
+it("renders dispatched agent references without leaking runtime instructions and recalls them for editing", async () => {
+  const { AGENT_ASSISTANCE_DISPATCH_NOTICE, dispatchedAgentMentions } =
+    await import("./composerMentions");
+  const text = `[Session: "Reviewer" id=child-review subagent=yes] review this\n\n${SESSION_MENTION_HINT}\n\n${AGENT_ASSISTANCE_DISPATCH_NOTICE}`;
+  expect(readableSentText(text)).toBe("@Reviewer review this");
+  expect(recallSessionMentions(text).main).toBe("@Reviewer review this");
+  expect(dispatchedAgentMentions(text)).toEqual([
+    { kind: "session", id: "child-review", title: "Reviewer", isSubagent: true },
+  ]);
+  expect(dispatchedAgentMentions(AGENT_ASSISTANCE_DISPATCH_NOTICE)).toEqual([]);
+  expect(readableSentText(`User wrote: ${AGENT_ASSISTANCE_DISPATCH_NOTICE}`)).toBe(
+    `User wrote: ${AGENT_ASSISTANCE_DISPATCH_NOTICE}`,
+  );
+});

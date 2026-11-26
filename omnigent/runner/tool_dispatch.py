@@ -9986,7 +9986,15 @@ async def _drain_inbox(
     :returns: Formatted string of completed tasks.
     """
     if inbox is None or inbox.empty():
-        return "Inbox is empty — no completed tasks."
+        from omnigent.runner.subagent_work import _SUBAGENT_TERMINAL_STATUSES, list_subagent_work
+        from omnigent.runtime.prompt import SUBAGENT_INBOX_WAIT_INSTRUCTION
+
+        pending = conversation_id and any(
+            entry.status not in _SUBAGENT_TERMINAL_STATUSES
+            for entry in list_subagent_work(conversation_id)
+        )
+        suffix = f"\n{SUBAGENT_INBOX_WAIT_INSTRUCTION}" if pending else ""
+        return f"Inbox is empty — no completed tasks.{suffix}"
     items: list[str] = []
     retry_payloads: list[_JsonObject] = []
     while not inbox.empty():

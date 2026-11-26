@@ -170,7 +170,7 @@ describe("Custom agents settings", () => {
     expect(within(teams).getByRole("link", { name: "delivery-squad" })).toBeVisible();
     expect(within(teams).queryByRole("link", { name: "research" })).toBeNull();
     expect(
-      within(screen.getByRole("region", { name: "Server & division agents" })).getByRole("link", {
+      within(screen.getByRole("region", { name: "Server & assigned agents" })).getByRole("link", {
         name: "Polly",
       }),
     ).toBeVisible();

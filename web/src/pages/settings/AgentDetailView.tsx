@@ -603,7 +603,7 @@ export function AgentDetailView({
                 ? "Changes apply to sessions on their next turn."
                 : "Update the server to enable configuration editing."
               : agent.division_shared
-                ? "Assigned to your division. Contact an administrator to change this agent."
+                ? "Assigned to you or your division. Contact an administrator to change this agent."
                 : owned === false
                   ? "Server-provided agents are read-only. Customize to create an editable copy."
                   : "Ownership information is unavailable."}
