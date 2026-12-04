@@ -1,8 +1,8 @@
 # Dokumentasi Perubahan Versi & Changelog: Origin vs. IPLabs
 
-Dokumen ini menyajikan perbandingan komprehensif antara **versi resmi upstream (Omnigent Origin)** dan **versi kustom platform kita (IPLabs Agent Platform)**, mulai dari rilis basis `v0.21.0` hingga upgrade terbaru **`v0.23.0-iplabs.1`**.
+Dokumen ini menyajikan perbandingan komprehensif antara **versi resmi upstream (Omnigent Origin)** dan **versi kustom platform kita (IPLabs Agent Platform)**, mulai dari rilis basis `v0.21.0` hingga upgrade terbaru **`v0.24.0-iplabs.1`**.
 
-> **Status dokumentasi 26 November 2026:** versi fork di bawah adalah identitas source, bukan konfirmasi versi production. Push terakhir ditolak hook; production ditunda atas keputusan user. Detail commit, working tree, development sync dan batas verifikasi ada di [AGENT_HANDOFF.md](AGENT_HANDOFF.md). Inventaris terpisah dari upstream ada di [CUSTOM_FEATURES.md](CUSTOM_FEATURES.md).
+> **Status dokumentasi 4 Desember 2026 (upgrade `v0.24.0`):** Branch `upgrade/v0.24.0-with-custom-features` mengintegrasikan tag resmi upstream `v0.24.0` di atas seluruh fitur kustom IPLabs. Detail commit dan inventaris fitur kustom tersimpan di [AGENT_HANDOFF.md](AGENT_HANDOFF.md) dan [CUSTOM_FEATURES.md](CUSTOM_FEATURES.md).
 
 ---
 
@@ -10,20 +10,55 @@ Dokumen ini menyajikan perbandingan komprehensif antara **versi resmi upstream (
 
 | Parameter | Upstream Lama | Upstream Baru (Origin) | Versi Kustom Kita (IPLabs) |
 |---|---|---|---|
-| **Tag Versi** | `v0.22.0` | `v0.23.0` | **`v0.23.0-iplabs.1`** |
-| **Tanggal Rilis** | 12 November 2026 | 18 November 2026 | **24 November 2026** |
-| **Git Branch** | `upstream/release/v0.22.0` | `v0.23.0` | `upgrade/v0.23.0-with-custom-features` |
+| **Tag Versi** | `v0.23.0` | `v0.24.0` | **`v0.24.0-iplabs.1`** |
+| **Tanggal Rilis** | 18 November 2026 | 1 Desember 2026 | **4 Desember 2026** |
+| **Git Branch** | `v0.23.0` | `v0.24.0` | `upgrade/v0.24.0-with-custom-features` |
 | **Branding Identitas** | Omnigent | Omnigent | **IPLabs Agent Platform** (Imani Prima) |
-| **Ekosistem Runner** | Local/Generic Sandboxes | Local/Generic Sandboxes | **Coder Workspaces Multi-Runner** (`frappe-dev`, `demo2`, dll.) |
-| **Akses & Keamanan** | Admin / Non-Admin biasa | Admin / Non-Admin biasa + Admin View Toggle | **3-Tier Enterprise RBAC** (Global Admin, Supervisor, Member) |
+| **Ekosistem Runner** | Local/Generic Sandboxes | Local/Generic Sandboxes | **Coder Workspaces Multi-Runner** (`omnigent-runner-dev`, `frappe-dev`, `demo2`, dll.) |
+| **Akses & Keamanan** | Admin / Non-Admin + Admin View Toggle | Admin / Non-Admin + Admin View Toggle | **3-Tier Enterprise RBAC** (Global Admin, Supervisor, Member) |
 | **Isolasi Folder** | Shared Home Workspace | Shared Home Workspace | **Strict Path Jailing** (`~/workspaces/{divisi}/{username}`) |
-| **Custom Agents** | List kustom standar | Unified Settings Catalog | **Multica-Style** (Live Runner Probe, Native Harness Codex/OpenCode/AGY) |
-| **Kolaborasi Agen** | Nested Sessions | Nested + Permission Control | **Agent Teams Visual Builder** & Preset Kolaboratif |
-| **Status Verifikasi** | Upstream CI | Upstream CI | **TypeScript: 0 Error \| Pytest: 4/4 Passed (100%) \| Web Build: OK** |
+| **Custom Agents & Squads** | Unified Settings Catalog | Unified Settings Catalog | **`charcoal-ui` Wizard & Builder** (Runner Live Probe, Avatar Picker, Squad Assign Single Agent, Native Codex/OpenCode/AGY) |
+| **Kolaborasi Agen** | Nested + Permission Control | Nested + Project Kanban & Workflow Share | **Agent Teams Builder**, `@mention` Agent & Better-Paseo Kanban (`/tasks`) |
+| **Status Verifikasi** | Upstream CI | Upstream CI | **TypeScript: 0 Error \| Pytest RBAC: 5/5 Passed \| Web Build: OK \| Oxlint: 0 Error** |
 
 ---
 
-## 🚀 2. Pembaruan Upstream Origin (`v0.22.0` ➔ `v0.23.0`)
+## 🚀 2. Pembaruan Upstream Origin (`v0.23.0` ➔ `v0.24.0`)
+
+### A. Major Upgrades (Pembaruan Utama Arsitektur)
+
+1. **Project Kanban Boards & Workflow Sharing (`#14374`, `#14391`, `#14395`, `#14404`)**
+   - Klik nama project di sidebar untuk melihat seluruh sesi dalam format papan Kanban berdasarkan status (atau nonaktifkan di Settings).
+   - Workflow dan automasi kini mendukung pembagian akses (*sharing*) serta riwayat eksekusi yang merangkum status Pull Request terkait (`#14302`).
+
+2. **CodeMirror Composer Engine & Syntax Highlighting (`#14355`, `#14360`, `#14361`, `#14362`, `#14363`)**
+   - Mesin input composer berbasis CodeMirror (diaktifkan via release flag) lengkap dengan pewarnaan `@mention`, perintah `/slash`, awalan `!` shell command, serta dukungan macOS readline keybindings.
+   - Grid cell composer kini mendukung picker model/effort per sesi (`#14365`) dan menu `@` file/session yang seragam (`#14351`).
+
+3. **Data Table Viewer (CSV, TSV, Excel, Parquet) (`#13812`, `#13912`)**
+   - File `.csv`, `.tsv`, `.xlsx` (multi-sheet tab), dan `.parquet` langsung terbuka sebagai tabel interaktif yang dapat disortir dan difilter di panel viewer.
+
+4. **Sandbox & Security Hardening (`#14014`, `#13743`, `#13755`)**
+   - Pengetatan isolasi subproses Claude SDK via Linux bubblewrap / macOS Seatbelt dengan kontrol `egress_rules` & `mcp: {inherit: false, allow: [...]}` di `config.yaml`, serta dukungan `runner.sandbox_grants` (`#14345`).
+   - Penambahan `@napi-rs/keyring` pada Electron desktop shell dengan tetap mempertahankan *rebranding* IPLabs dan menonaktifkan auto-updater upstream.
+
+### B. Minor Upgrades & UX Improvements (Peningkatan Antarmuka)
+
+1. **Browser Pane Annotate & Draw (`#14358`)**: Panel Browser desktop mendukung anotasi elemen dan coretan gambar (*draw*) untuk dikirim langsung ke agen bersama tangkapan layar.
+2. **Session Mute (`#13486`)**: Bisukan notifikasi dan penanda belum dibaca (*unread*) per sesi secara individual dari menu sesi.
+3. **Slash & GitHub PR Links Inline (`#14190`, `#14191`)**: Highlight perintah slash & `!` shell di pesan terkirim serta tautan otomatis `#1234` / `owner/repo#1234` ke Pull Request GitHub.
+4. **Drag-and-Drop Session Nests (`#14405`)**: Pindahkan sesi masuk dan keluar dari *nest* melalui drag-and-drop maupun menu *Move session*.
+5. **Responsive Touch Breakpoint 1180px (`#14329`) & `OMNIGENT_HIDE_COST=1` (`#12842`)**: Tata letak otomatis menyesuaikan layar tablet hingga 1180px dan mendukung penyembunyian biaya USD dengan tetap menampilkan jumlah token.
+
+### C. Performance & Bug Fixes (Stabilitas Sistem)
+
+1. **Lazy Mounting Tool Card (`ToolCard` `useMountOnFirstOpen`)**: Konten detail tool card dan group summary hanya di-mount saat dibuka, dipadukan dengan border/badge bergaya kustom IPLabs agar daftar chat panjang tetap ringan.
+2. **Identity Recovery & Resilient Session Visibility (`#9284`, `#11015`)**: Pemulihan identitas `/v1/me` otomatis setelah gangguan transien (termasuk `subscribeIdentity` pada `MembersPage`, `SettingsPage`, dan `useIsAdmin`) serta menjaga sesi milik pengguna tetap tampil saat gateway sempat 403.
+3. **Harness & Runner Reliability (`#9125`, `#11323`, `#13546`, `#14049`, `#14369`)**: Perbaikan antigravity relay MCP/browser/memory tools (`#14369`), urutan startup Codex tool relay (`#13546`), pemulihan sesi Codex setelah blokir safety (`#11323`), dan pencegahan replay base64 PDF setelah restart pada Claude Code (`#14049`).
+
+---
+
+## 📜 3. Riwayat Pembaruan Sebelumnya (`v0.22.0` ➔ `v0.23.0`)
 
 ### A. Major Upgrades (Pembaruan Utama Arsitektur)
 
@@ -57,7 +92,7 @@ Dokumen ini menyajikan perbandingan komprehensif antara **versi resmi upstream (
 
 ---
 
-## 📜 3. Riwayat Pembaruan Sebelumnya (`v0.21.0` ➔ `v0.22.0`)
+## 📜 4. Riwayat Pembaruan Sebelumnya (`v0.21.0` ➔ `v0.22.0`)
 
 Upstream menghadirkan **489 commit pembaruan** yang terbagi menjadi pembaruan besar (*Major*), pembaruan fitur (*Minor*), dan perbaikan stabilitas (*Bug Fixes & Performance*):
 
@@ -170,21 +205,21 @@ Di atas fondasi upstream, kita membangun **5 pilar inovasi kustom** yang disesua
 
 ### A. Major Upgrades
 1. **Redesign Halaman Agents & Teams Mengikuti `charcoal-ui` + Tema Omnigent**
-   - **List View ([SettingsCustomAgentsSection.tsx](../web/src/pages/settings/SettingsCustomAgentsSection.tsx)):** Tabel padat dengan status online, ikon harness asli (`ComposerAgentIcon`), avatar agent/squad (`AgentAvatar`), serta nama agent `whitespace-nowrap shrink-0` agar tidak terpotong.
-   - **3-Step Create Agent Wizard ([CreateAgentWizard.tsx](../web/src/pages/settings/CreateAgentWizard.tsx)):** Halaman penuh dengan sticky header/footer:
+   - **List View ([SettingsCustomAgentsSection.tsx](omnigent-repo/web/src/pages/settings/SettingsCustomAgentsSection.tsx)):** Tabel padat dengan status online, ikon harness asli (`ComposerAgentIcon`), avatar agent/squad (`AgentAvatar`), serta nama agent `whitespace-nowrap shrink-0` agar tidak terpotong.
+   - **3-Step Create Agent Wizard ([CreateAgentWizard.tsx](omnigent-repo/web/src/pages/settings/CreateAgentWizard.tsx)):** Halaman penuh dengan sticky header/footer:
      1. *Choose runner*: Pencarian & daftar runner host yang dapat di-expand untuk memilih harness + indikator kesiapan.
      2. *Configure*: Avatar picker, nama bebas spasi, deskripsi, instruksi, MCP servers, dan live model picker.
      3. *Done*: Halaman konfirmasi agent siap pakai.
-   - **Multica-Style Create/Edit Squad ([CreateTeamPage.tsx](../web/src/pages/settings/CreateTeamPage.tsx)):** Halaman penuh `.ui-header` + `.ui-card` + `.ui-field` + `.ui-savebar` untuk menugaskan **Leader Agent** dan **Additional Members** dari daftar single agent terdaftar (mengecualikan tim lain dan wrapper harness bawaan).
-   - **Native Sub-Agents Bundle ([agentBundle.ts](../web/src/lib/agentBundle.ts)):** Pembuatan/edit Squad otomatis men-generate `tools.agents` dan folder `agents/<role>/config.yaml` + `AGENTS.md` nyata di dalam arsip `.tar.gz`.
+   - **Multica-Style Create/Edit Squad ([CreateTeamPage.tsx](omnigent-repo/web/src/pages/settings/CreateTeamPage.tsx)):** Halaman penuh `.ui-header` + `.ui-card` + `.ui-field` + `.ui-savebar` untuk menugaskan **Leader Agent** dan **Additional Members** dari daftar single agent terdaftar (mengecualikan tim lain dan wrapper harness bawaan).
+   - **Native Sub-Agents Bundle ([agentBundle.ts](omnigent-repo/web/src/lib/agentBundle.ts)):** Pembuatan/edit Squad otomatis men-generate `tools.agents` dan folder `agents/<role>/config.yaml` + `AGENTS.md` nyata di dalam arsip `.tar.gz`.
 2. **Dukungan `display_name`, `avatar`, `model`, dan `host_id` pada API Agent**
-   - [schemas.py](../omnigent/server/schemas.py), [builtin_agents.py](../omnigent/server/routes/builtin_agents.py), dan [agent_config.py](../omnigent/server/agent_config.py) mengekspose `display_name`, `avatar` (dari `config.yaml` `params`), `model`, serta `host_id` ke `/v1/agents` dan `/v1/agents/{id}/config` tanpa migrasi DB.
-   - Seluruh tampilan (List, Detail, Picker, dan Chat Header [AgentInfo.tsx](../web/src/components/AgentInfo.tsx)) menampilkan `display_name || name`, sedangkan `Identifier` di-generate otomatis dan disembunyikan dari form pembuatan.
+   - [schemas.py](omnigent-repo/omnigent/server/schemas.py), [builtin_agents.py](omnigent-repo/omnigent/server/routes/builtin_agents.py), dan [agent_config.py](omnigent-repo/omnigent/server/agent_config.py) mengekspose `display_name`, `avatar` (dari `config.yaml` `params`), `model`, serta `host_id` ke `/v1/agents` dan `/v1/agents/{id}/config` tanpa migrasi DB.
+   - Seluruh tampilan (List, Detail, Picker, dan Chat Header [AgentInfo.tsx](omnigent-repo/web/src/components/AgentInfo.tsx)) menampilkan `display_name || name`, sedangkan `Identifier` di-generate otomatis dan disembunyikan dari form pembuatan.
 
 ### B. Minor Upgrades & UX Improvements
-1. **Detail Agent & Editable Properties Rail ([AgentDetailView.tsx](../web/src/pages/settings/AgentDetailView.tsx)):**
+1. **Detail Agent & Editable Properties Rail ([AgentDetailView.tsx](omnigent-repo/web/src/pages/settings/AgentDetailView.tsx)):**
    - Layout 2 kolom (Overview kiri + Properties rail kanan) dengan edit inline untuk **Display name**, **Avatar**, **Runner** (picker 2 tingkat Host → Harness), dan **Model** (searchable picker).
-2. **Avatar Karakter Hewan & Ikon ([AgentAvatar.tsx](../web/src/components/AgentAvatar.tsx)):**
+2. **Avatar Karakter Hewan & Ikon ([AgentAvatar.tsx](omnigent-repo/web/src/components/AgentAvatar.tsx)):**
    - Tersedia 20 karakter hewan (`monkey`, `fox`, `lion`, `panda`, dll.) + 13 ikon garis SVG untuk Agent maupun Squad.
 3. **Konsistensi Terminologi `Runner`:**
    - Seluruh label UI menggunakan istilah **Runner** (menggantikan *Runtime*).

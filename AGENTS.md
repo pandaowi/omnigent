@@ -8,10 +8,10 @@ repository.
 ## 🎯 Important: IPLabs Agent Platform Context
 
 This repository is a customized fork of **Omnigent** for **PT Imani Prima (IPLabs)**.
-- **Current Version**: `v0.23.0-iplabs.1` (Upgraded from upstream `v0.22.0` to `v0.23.0`).
+- **Current Version**: `v0.24.0-iplabs.1` (Upgraded from upstream `v0.23.0` to `v0.24.0`).
 - **Primary Branches**:
-  - `upgrade/v0.23.0-with-custom-features` (Latest integration on v0.23.0).
-  - `upgrade/v0.22.0-with-custom-features` / `feat/multica-style-agents` / `main`.
+  - `upgrade/v0.24.0-with-custom-features` (Latest integration on v0.24.0).
+  - `upgrade/v0.23.0-with-custom-features` / `upgrade/v0.22.0-with-custom-features` / `feat/multica-style-agents` / `main`.
 - **Remotes**:
   - `origin`: `https://github.com/pandaowi/omnigent.git` (Our fork).
   - `upstream`: `https://github.com/omnigent-ai/omnigent.git` (Official base).
@@ -24,7 +24,7 @@ When instructed to deploy to server Development or Production, use these exact p
   ```bash
   ssh <user>@<host_ip>
   cd ~/omnigent || cd ~/omnigent-repo
-  git fetch origin && git checkout upgrade/v0.23.0-with-custom-features && git pull origin upgrade/v0.23.0-with-custom-features
+  git fetch origin && git checkout upgrade/v0.24.0-with-custom-features && git pull origin upgrade/v0.24.0-with-custom-features
   cd deploy/docker
   docker compose -p omnigent up -d --build   # (or omnigent-labs on 7.101)
   ```
