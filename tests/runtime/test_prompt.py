@@ -13,6 +13,7 @@ from omnigent.runner.subagent_work import (
 from omnigent.runtime.mcp_tool_result import encode_mcp_image_result
 from omnigent.runtime.prompt import (
     AGENT_MENTION_COORDINATION_INSTRUCTION,
+    CODEX_DIRECT_TOOL_INSTRUCTION,
     EMBEDDED_BROWSER_PRIORITY_INSTRUCTION,
     SUBAGENT_WAKE_NOTICE_INSTRUCTION,
     SUBAGENT_WAKE_NOTICE_SHAPE,
@@ -44,6 +45,7 @@ def _spec(
     spawn: bool = False,
     builtins: tuple[str, ...] = (),
     browser: bool = True,
+    harness: str = "open-responses",
 ) -> AgentSpec:
     """
     Stub only the AgentSpec fields the instruction builders read.
@@ -52,6 +54,7 @@ def _spec(
         AgentSpec,
         SimpleNamespace(
             instructions=instructions,
+            executor=SimpleNamespace(harness_kind=harness),
             skills=[],
             tools=SimpleNamespace(
                 agents=list(agents),
@@ -400,6 +403,20 @@ def test_embedded_browser_guidance_included_for_every_agent() -> None:
     assert build_instructions(authored, None, []) == (
         f"Agent prompt\n\n{_DEFAULT_FRAMEWORK_INSTRUCTIONS}"
     )
+
+
+@pytest.mark.parametrize("harness", ["codex", "codex-native", "claude-sdk", "open-responses"])
+@pytest.mark.parametrize("nullable", [False, True])
+def test_direct_tool_guidance_is_scoped_to_codex_sdk(harness: str, nullable: bool) -> None:
+    spec = _spec("Agent instructions", harness=harness)
+    builder = build_instructions_nullable if nullable else build_instructions
+    result = builder(spec, "Request instructions", [], framework_instructions=("Turn note",))
+    assert result is not None
+    assert (CODEX_DIRECT_TOOL_INSTRUCTION in result) == (harness == "codex")
+    if harness == "codex":
+        assert result.index("Request instructions") < result.index(CODEX_DIRECT_TOOL_INSTRUCTION)
+        assert result.index(CODEX_DIRECT_TOOL_INSTRUCTION) < result.index("Turn note")
+    assert CODEX_DIRECT_TOOL_INSTRUCTION not in build_native_startup_instructions(spec)
 
 
 def test_embedded_browser_guidance_names_registered_tools() -> None:

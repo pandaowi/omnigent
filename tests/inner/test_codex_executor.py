@@ -4863,11 +4863,13 @@ def test_populate_codex_home_config_partial_files(tmp_path: Path) -> None:
         (None, False),
     ],
 )
+@pytest.mark.parametrize("tool_bridge", [False, True])
 def test_app_server_negotiates_direct_tools_from_server_version(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     user_agent: str | None,
     direct_tools: bool,
+    tool_bridge: bool,
 ) -> None:
     """Only compatible servers receive the direct dynamic-tool setting."""
     monkeypatch.setattr(
@@ -4881,7 +4883,10 @@ def test_app_server_negotiates_direct_tools_from_server_version(
 
     async def _t() -> None:
         session = _CodexAppServerSession(
-            codex_path="/fixture/codex", cwd=str(tmp_path), env={}, tool_executor=None
+            codex_path="/fixture/codex",
+            cwd=str(tmp_path),
+            env={},
+            tool_executor=AsyncMock() if tool_bridge else None,
         )
         session._request = AsyncMock(
             side_effect=[
@@ -4905,7 +4910,7 @@ def test_app_server_negotiates_direct_tools_from_server_version(
         with patch(
             "omnigent.inner.codex_executor._create_subprocess_exec",
             new=AsyncMock(return_value=fake_process),
-        ):
+        ) as spawn:
             try:
                 async for _event in session.run_turn(
                     messages=[{"role": "user", "content": "Read the screenshot"}],
@@ -4916,6 +4921,16 @@ def test_app_server_negotiates_direct_tools_from_server_version(
                     sandbox="workspace-write",
                 ):
                     pass
+                if tool_bridge:
+                    assert spawn.call_args.args[-4:] == (
+                        "-c",
+                        "features.code_mode=false",
+                        "-c",
+                        "features.code_mode_host=false",
+                    )
+                else:
+                    assert "features.code_mode=false" not in spawn.call_args.args
+                    assert "features.code_mode_host=false" not in spawn.call_args.args
                 config = session._request.await_args_list[1].args[1]["config"]
                 assert config["features.unified_exec"] is False
                 key = "features.code_mode.direct_only_tool_namespaces"

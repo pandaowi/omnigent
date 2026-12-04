@@ -147,8 +147,9 @@ export function ToolCard({
     if (lineCounts) return lineCounts;
     if (!output || typeof output !== "string") return null;
     const match =
-      output.match(/(?:\+|\+\s*)(\d+)\s*(?:additions?|added|insertions?\(\+\))?[,\s]+(?:-|-\s*)(\d+)\s*(?:deletions?|deleted|deletions?\(-?\))?/i) ||
-      output.match(/(\d+)\s*insertions?\(\+\)[,\s]+(\d+)\s*deletions?\(-?\)/i);
+      output.match(
+        /(?:\+|\+\s*)(\d+)\s*(?:additions?|added|insertions?\(\+\))?[,\s]+(?:-|-\s*)(\d+)\s*(?:deletions?|deleted|deletions?\(-?\))?/i,
+      ) || output.match(/(\d+)\s*insertions?\(\+\)[,\s]+(\d+)\s*deletions?\(-?\)/i);
     if (match && match[1] && match[2]) {
       const additions = parseInt(match[1], 10);
       const removals = parseInt(match[2], 10);
@@ -174,7 +175,7 @@ export function ToolCard({
   return (
     <Collapsible
       defaultOpen={false}
-      className="group not-prose w-full my-1 rounded-lg border border-border/60 bg-muted/20 transition-all duration-150 hover:border-border/80 hover:bg-muted/30 group-data-[state=open]:bg-muted/40 group-data-[state=open]:border-border"
+      className="group not-prose w-full my-0.5 rounded-md border border-border/40 bg-muted/10 transition-colors hover:border-border/70 hover:bg-muted/20 group-data-[state=open]:bg-muted/30 group-data-[state=open]:border-border"
     >
       <ToolTriggerRow
         title={title}
@@ -535,12 +536,12 @@ function ToolTriggerRow({
   return (
     <CollapsibleTrigger
       title={tooltip}
-      className="flex w-full cursor-pointer items-center justify-between px-2.5 py-1.5 text-left text-muted-foreground text-xs transition-colors hover:text-foreground mobile-touch-target"
+      className="chat-activity-text flex w-full cursor-pointer items-center justify-between px-2.5 py-1.5 text-left text-muted-foreground transition-colors hover:text-foreground mobile-touch-target"
     >
       <span className="flex w-full items-center gap-2 min-w-0">
         <StatusIcon name={name} nativeToolType={nativeToolType} state={state} />
         {/* Only the title truncates, so the counts beside it stay visible. */}
-        <span className="flex min-w-0 flex-1 items-center gap-1.5 font-mono text-[11px]">
+        <span className="flex min-w-0 flex-1 items-center gap-1.5 font-sans">
           <span
             className={cn(
               "min-w-0 truncate",
@@ -548,7 +549,9 @@ function ToolTriggerRow({
             )}
           >
             {title.verb !== null && (
-              <span className="font-semibold text-foreground mr-1 mobile-app:shrink-0">{title.verb}</span>
+              <span className="font-medium text-foreground mr-1 mobile-app:shrink-0">
+                {title.verb}{" "}
+              </span>
             )}
             <ToolTitleBody title={title} displayPath={displayPath} onBodyClick={onBodyClick} />
           </span>
@@ -576,16 +579,22 @@ function ToolTriggerRow({
 /** An edit's "+4 -2", leaving out a zero side. */
 function ToolLineCounts({ counts }: { counts: LineCounts }) {
   return (
-    <span data-testid="tool-line-counts" className="inline-flex items-center gap-1 shrink-0 tabular-nums font-mono text-[10px]">
+    <span
+      data-testid="tool-line-counts"
+      className="inline-flex items-center gap-1 shrink-0 tabular-nums font-mono text-[10px]"
+    >
       {counts.additions > 0 && (
         <span className="rounded bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 px-1 py-0.5 border border-emerald-500/20 font-medium">
           +{counts.additions.toLocaleString()}
         </span>
       )}
       {counts.removals > 0 && (
-        <span className="rounded bg-destructive/10 text-destructive px-1 py-0.5 border border-destructive/20 font-medium">
-          -{counts.removals.toLocaleString()}
-        </span>
+        <>
+          {counts.additions > 0 && " "}
+          <span className="rounded bg-destructive/10 text-destructive px-1 py-0.5 border border-destructive/20 font-medium">
+            -{counts.removals.toLocaleString()}
+          </span>
+        </>
       )}
     </span>
   );
@@ -634,7 +643,7 @@ function ShellCommandLine({ command }: { command: string }) {
   const { env, rest } = splitEnvPrefix(firstLine);
   return (
     // Only the command truncates, so the line count stays visible.
-    <span className="literal-code inline-flex max-w-full items-baseline font-mono text-sm">
+    <span className="literal-code inline-flex max-w-full items-baseline font-mono text-[length:inherit]">
       <span className="min-w-0 truncate">
         {env.length > 0 && <span className="opacity-60">{env}</span>}
         <span>{rest}</span>

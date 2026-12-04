@@ -10654,7 +10654,9 @@ describe("NewChatLandingScreen @-file-mention", () => {
 
       expect((input() as HTMLTextAreaElement).value).toBe("@README");
       expect(screen.queryByText("@README.md")).not.toBeInTheDocument();
-      expect(authenticatedFetchMock).not.toHaveBeenCalled();
+      expect(authenticatedFetchMock.mock.calls.some(([, init]) => init?.method === "POST")).toBe(
+        false,
+      );
     } finally {
       restoreViewport();
     }
@@ -10668,6 +10670,43 @@ describe("NewChatLandingScreen @-file-mention", () => {
     renderLanding();
     fireEvent.change(input(), { target: { value: "@", selectionStart: 1 } });
     expect(screen.queryByTitle("Open omnigent")).not.toBeInTheDocument();
+  });
+
+  it("offers registered agents on new chat and preserves the tag until parent creation", async () => {
+    authenticatedFetchMock.mockImplementation(async (url) => {
+      if (String(url).startsWith("/v1/agents?"))
+        return new Response(
+          JSON.stringify({
+            data: [
+              {
+                id: "reviewer",
+                name: "reviewer",
+                display_name: "Reviewer",
+                harness: "codex",
+                bundle_digest: "a",
+              },
+            ],
+            has_more: false,
+          }),
+        );
+      return new Response(JSON.stringify({ id: "conv_new" }));
+    });
+    renderLanding();
+    await waitFor(() =>
+      expect(screen.getByTestId("new-chat-landing-workspace-chip").textContent).toContain("repo"),
+    );
+    fireEvent.change(input(), { target: { value: "@Rev", selectionStart: 4 } });
+    fireEvent.click(await screen.findByTitle("Tag agent Reviewer"));
+    expect((input() as HTMLTextAreaElement).value).toBe("@Reviewer ");
+    expect(authenticatedFetchMock.mock.calls.some(([, init]) => init?.method === "POST")).toBe(
+      false,
+    );
+    fireEvent.change(input(), { target: { value: "@Reviewer review this", selectionStart: 21 } });
+    fireEvent.click(screen.getByTestId("new-chat-landing-submit"));
+    await waitFor(() => expect(setPendingInitialPromptMock).toHaveBeenCalled());
+    expect(setPendingInitialPromptMock.mock.calls[0]![1].text).toContain(
+      "id=agent:reviewer subagent=no",
+    );
   });
 
   it("tags a loaded session for any agent and delivers its marker", async () => {

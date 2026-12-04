@@ -1,4 +1,5 @@
 import { createElement } from "react";
+import { ThemeProvider as NextThemesProvider } from "next-themes";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -27,8 +28,22 @@ afterEach(() => {
 
 // Render helper: ToolCard reads a Tooltip (trigger title) so it needs the
 // TooltipProvider; createElement keeps this in a .ts file without JSX.
-function renderCard(props: Parameters<typeof ToolCard>[0]) {
-  return render(createElement(TooltipProvider, null, createElement(ToolCard, props)));
+function renderCard(props: Parameters<typeof ToolCard>[0], appTheme?: "light" | "dark") {
+  const card = createElement(TooltipProvider, null, createElement(ToolCard, props));
+  return render(
+    appTheme
+      ? createElement(
+          NextThemesProvider,
+          {
+            forcedTheme: appTheme,
+            enableSystem: false,
+            enableColorScheme: false,
+            attribute: [],
+          },
+          card,
+        )
+      : card,
+  );
 }
 
 /** Registers the tool's real view in the test registry. */
@@ -136,8 +151,8 @@ describe("ToolCard rendering", () => {
     // WHY: a successful call's details wait behind the expand, so the row reads as its title.
     expect(trigger.textContent).not.toContain("Task plan updated");
     expect(screen.getByText("3.3s")).toBeInTheDocument();
-    // WHY: row text follows the Interface font size.
-    expect(trigger).toHaveClass("text-ui");
+    // Activity uses the secondary typography tier rather than the reply size.
+    expect(trigger).toHaveClass("chat-activity-text");
     expect(screen.getByText("Manage todo list")).toHaveClass("font-medium");
   });
 
@@ -550,8 +565,8 @@ describe("ToolCard registered views", () => {
     const trigger = container.querySelector<HTMLElement>('[data-slot="collapsible-trigger"]')!;
     const counts = screen.getByTestId("tool-line-counts");
     expect(trigger.textContent).toBe("Edit /repo/config.py+1 -2");
-    expect(within(counts).getByText("+1")).toHaveClass("text-green-600");
-    expect(within(counts).getByText("-2")).toHaveClass("text-red-600");
+    expect(within(counts).getByText("+1")).toHaveClass("text-emerald-600");
+    expect(within(counts).getByText("-2")).toHaveClass("text-destructive");
 
     fireEvent.click(trigger);
     const body = container.querySelector<HTMLElement>('[data-slot="collapsible-content"]')!;
@@ -596,7 +611,7 @@ describe("ToolCard registered views", () => {
     const trigger = container.querySelector<HTMLElement>('[data-slot="collapsible-trigger"]')!;
     expect(trigger.textContent).toBe("Write /repo/notes.md+3");
     expect(within(screen.getByTestId("tool-line-counts")).getByText("+3")).toHaveClass(
-      "text-green-600",
+      "text-emerald-600",
     );
     fireEvent.click(trigger);
     expect(screen.getByRole("tab", { name: "Diff" })).toHaveAttribute("aria-selected", "true");
@@ -1045,39 +1060,50 @@ describe("ToolCard shell terminal panel", () => {
 });
 
 describe("ToolCard shell terminal theme", () => {
-  afterEach(() => writeTerminalThemeMode("auto"));
+  afterEach(() => act(() => writeTerminalThemeMode("auto")));
 
-  function renderExpandedShell() {
-    const { container } = renderCard({
-      name: "Bash",
-      arguments: { command: "ls" },
-      output: "README.md",
-      state: "output-available",
-    });
+  function renderExpandedShell(appTheme: "light" | "dark") {
+    const { container } = renderCard(
+      {
+        name: "Bash",
+        arguments: { command: "ls" },
+        output: "README.md",
+        state: "output-available",
+      },
+      appTheme,
+    );
     fireEvent.click(container.querySelector<HTMLElement>('[data-slot="collapsible-trigger"]')!);
     return screen.getByTestId("shell-tool-terminal");
   }
 
-  it("keeps the app palette when the terminal theme follows the app", () => {
-    const terminal = renderExpandedShell();
-    expect(terminal).toHaveAttribute("data-terminal-theme", "light");
-    expect(terminal.style.getPropertyValue("--background")).toBe("");
-  });
+  it.each(["light", "dark"] as const)(
+    "follows the explicit %s app palette in auto mode",
+    (appTheme) => {
+      const terminal = renderExpandedShell(appTheme);
+      expect(terminal).toHaveAttribute("data-terminal-theme", appTheme);
+      expect(terminal.style.getPropertyValue("--background")).toBe("");
+    },
+  );
 
-  it("repaints the block when the terminal theme pins the other scheme", () => {
-    // WHY: Settings > Terminal theme applies to terminal-styled shell output,
-    // not only to the terminal pane, and a change applies live.
-    writeTerminalThemeMode("dark");
-    const terminal = renderExpandedShell();
-    expect(terminal).toHaveAttribute("data-terminal-theme", "dark");
-    expect(terminal.style.getPropertyValue("--background")).toBe("#0a0a0a");
-    // Selected text keeps the terminal's light text, not the light app's dark one.
-    expect(terminal.style.getPropertyValue("--selection-foreground")).toBe("#e4e4e7");
+  it.each([
+    ["light", "dark", "#0a0a0a", "#e4e4e7"],
+    ["dark", "light", "#ffffff", "#18181b"],
+  ] as const)(
+    "repaints a %s app's terminal when pinned to %s",
+    (appTheme, terminalTheme, background, foreground) => {
+      // WHY: Settings > Terminal theme applies to terminal-styled shell output,
+      // not only to the terminal pane, and a change applies live.
+      writeTerminalThemeMode(terminalTheme);
+      const terminal = renderExpandedShell(appTheme);
+      expect(terminal).toHaveAttribute("data-terminal-theme", terminalTheme);
+      expect(terminal.style.getPropertyValue("--background")).toBe(background);
+      expect(terminal.style.getPropertyValue("--selection-foreground")).toBe(foreground);
 
-    act(() => writeTerminalThemeMode("light"));
-    expect(terminal).toHaveAttribute("data-terminal-theme", "light");
-    expect(terminal.style.getPropertyValue("--background")).toBe("");
-  });
+      act(() => writeTerminalThemeMode("auto"));
+      expect(terminal).toHaveAttribute("data-terminal-theme", appTheme);
+      expect(terminal.style.getPropertyValue("--background")).toBe("");
+    },
+  );
 });
 
 describe("ToolGroupSummary", () => {
@@ -1145,5 +1171,48 @@ describe("ToolGroupSummary", () => {
       ),
     );
     expect(screen.getByText("Ran 1 shell command, read 2 files")).toBeInTheDocument();
+  });
+});
+
+describe("inbox result presentation", () => {
+  it("renders Markdown results and retains the original data in Raw", async () => {
+    await registerRealView("sys_read_inbox");
+    const output = JSON.stringify({
+      result:
+        "[System: sub-agent task child-one completed — squad_member_abc123:Frontend review returned: Checked.| Item | Value |\n|---|---|\n| User | coder |\n\n- Verified]",
+    });
+    renderCard({ name: "sys_read_inbox", arguments: {}, output, state: "output-available" });
+    fireEvent.click(screen.getByRole("button", { name: /Read inbox/ }));
+    expect(await screen.findByRole("table")).toBeInTheDocument();
+    expect(screen.getByText("Frontend review")).toBeInTheDocument();
+    expect(screen.getByRole("cell", { name: "coder" })).toBeInTheDocument();
+    expect(screen.getByText("Verified")).toBeInTheDocument();
+    expect(screen.queryByText(/squad_member_/)).not.toBeInTheDocument();
+    showView("Raw");
+    expect(screen.getByRole("tabpanel", { name: "Raw" })).toHaveTextContent(
+      "squad_member_abc123:Frontend review",
+    );
+  });
+  it("keeps inbox errors visible", async () => {
+    await registerRealView("sys_read_inbox");
+    renderCard({
+      name: "sys_read_inbox",
+      arguments: {},
+      output: JSON.stringify({ error: "Inbox unavailable" }),
+      state: "output-error",
+    });
+    fireEvent.click(screen.getByRole("button", { name: /Read inbox/ }));
+    expect(screen.getByTestId("tool-error-box")).toHaveTextContent("Inbox unavailable");
+  });
+  it("renders empty and unknown inbox messages safely", async () => {
+    await registerRealView("sys_read_inbox");
+    renderCard({
+      name: "sys_read_inbox",
+      arguments: {},
+      output: "Inbox is empty — no completed tasks.",
+      state: "output-available",
+    });
+    fireEvent.click(screen.getByRole("button", { name: /Read inbox/ }));
+    expect(screen.getByText("Inbox is empty — no completed tasks.")).toBeInTheDocument();
   });
 });

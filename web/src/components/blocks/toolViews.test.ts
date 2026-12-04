@@ -43,4 +43,12 @@ describe("toolViewFor", () => {
     expect(screenshotView?.Body).toBeDefined();
     expect(toolViewFor("mcp__omnigent__browser_screenshot")).toBe(screenshotView);
   });
+
+  it("uses readable results for inbox tools, including the platform MCP name", () => {
+    const view = toolViewFor("sys_read_inbox");
+    expect(view?.bodyLabel).toBe("Results");
+    expect(view?.Body).toBeDefined();
+    expect(toolViewFor("mcp__omnigent__sys_read_inbox")).toBe(view);
+    expect(toolViewFor("mcp__other__sys_read_inbox")).toBeUndefined();
+  });
 });

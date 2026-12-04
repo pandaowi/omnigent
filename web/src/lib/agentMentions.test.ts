@@ -2,11 +2,12 @@ import type * as SessionsApi from "./sessionsApi";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { authenticatedFetch } from "./identity";
 import { createSession, postEvent, ApiError } from "./sessionsApi";
-import { sessionMentionMarker } from "./composerMentions";
+import { sessionMentionMarker, SESSION_MENTION_HINT } from "./composerMentions";
 import {
   dispatchAgentMentions,
   fetchMentionAgents,
   isMentionableAgent,
+  pendingAgentMentions,
   type AgentMentionDispatches,
 } from "./agentMentions";
 
@@ -168,4 +169,13 @@ it("collapses identical agent copies while retaining different versions and pref
   const agents = await fetchMentionAgents(new AbortController().signal);
   expect(agents.map((agent) => agent.id)).toEqual(["mine", "different"]);
   expect(agents[0].source).toBe("My agent");
+});
+
+it("finds unique registered-agent tags but never dispatches literal text or existing sessions", () => {
+  expect(pendingAgentMentions(message)).toEqual([]);
+  expect(pendingAgentMentions(`${message}\n\n${SESSION_MENTION_HINT}`)).toEqual([
+    { kind: "session", ...target },
+  ]);
+  const tagged = `${message} ${sessionMentionMarker(target)} [Session: "Existing" id=child subagent=yes]\n\n${SESSION_MENTION_HINT}`;
+  expect(pendingAgentMentions(tagged)).toHaveLength(1);
 });

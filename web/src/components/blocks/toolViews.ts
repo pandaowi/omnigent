@@ -9,6 +9,7 @@ import { type LineCounts, type ToolCall, fileEditLineCounts } from "@/lib/toolRe
 import { type ToolTitle, splitToolName } from "@/lib/toolTitle";
 import { BrowserScreenshotBody } from "./BrowserScreenshotBody";
 import { FileEditBody } from "./FileEditBody";
+import { InboxResultsBody } from "./InboxResultsBody";
 
 export interface ToolBodyProps {
   call: ToolCall;
@@ -49,6 +50,7 @@ const BROWSER_SCREENSHOT_VIEW: ToolView = {
  * every harness's name for the same kind of tool.
  */
 const TOOL_VIEWS = new Map<string, ToolView>([
+  ["sys_read_inbox", { Body: InboxResultsBody, bodyLabel: "Results" }],
   ...FILE_EDIT_TOOL_NAMES.map((name) => [name, FILE_EDIT_VIEW] as const),
   ...BROWSER_SCREENSHOT_TOOL_NAMES.map((name) => [name, BROWSER_SCREENSHOT_VIEW] as const),
 ]);

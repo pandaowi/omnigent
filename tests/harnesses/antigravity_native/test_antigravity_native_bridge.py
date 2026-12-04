@@ -1270,6 +1270,27 @@ def test_needle_matches_candidates_across_a_mid_word_wrap(needle: str, matches: 
     assert _mod._needle_matches_candidates(needle, ["The tempe", "rature is stable"]) is matches
 
 
+def test_draft_detection_for_a_wrapped_photo_attachment() -> None:
+    content = (
+        "[Attached: /home/user/workspaces/example/photo.png]\n"
+        "Please adjust this photo to match the page theme."
+    )
+    empty = _paste_pane("> ", background_widget=False)
+    baseline = _mod._agy_input_region(empty)
+    pane = _paste_pane(
+        "> [Attached:\n  /home/user/workspaces/example/photo.png]\n"
+        "  Please adjust this photo to match the page theme.",
+        background_widget=False,
+    )
+    needle = _mod._submit_needle(content)
+    assert not any(
+        needle in line for line in _mod._agy_draft_candidate_lines(_mod._agy_input_region(pane))
+    )
+    assert _mod._draft_in_input_region(pane, needle, baseline)
+    assert not _mod._draft_in_input_region(empty, needle, baseline)
+    assert not _mod._draft_in_input_region(pane, needle, _mod._agy_input_region(pane))
+
+
 @pytest.mark.parametrize(
     ("draft_style", "background_widget"),
     [

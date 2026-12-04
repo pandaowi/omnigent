@@ -6,6 +6,7 @@ import { apiErrorFromResponse, createSession, postEvent, ApiError } from "@/lib/
 import {
   AGENT_ASSISTANCE_DISPATCH_NOTICE,
   sessionMentionMarker,
+  replaceSentMentions,
   type SessionMention,
 } from "@/lib/composerMentions";
 
@@ -73,6 +74,16 @@ export async function fetchMentionAgents(signal: AbortSignal): Promise<MentionAg
     if (!unique.has(key)) unique.set(key, agent);
   }
   return [...unique.values()];
+}
+
+/** Registered-agent tags that still need a real child session after parent creation. */
+export function pendingAgentMentions(text: string): SessionMention[] {
+  const mentions = new Map<string, SessionMention>();
+  replaceSentMentions(text, (mention) => {
+    if (mention.kind === "session" && isAgentMention(mention)) mentions.set(mention.id, mention);
+    return "";
+  });
+  return [...mentions.values()];
 }
 
 interface DispatchRecord {

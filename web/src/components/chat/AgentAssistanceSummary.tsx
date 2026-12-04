@@ -31,7 +31,7 @@ function AssistanceRows({
   const openInPanel = useOpenSubagentInPanel();
   return (
     <div
-      className="mt-3 space-y-2 border-t border-border/70 pt-3"
+      className="mt-2 overflow-hidden rounded-lg border border-border/60 bg-card/40 divide-y divide-border/50"
       role="group"
       aria-label="Agent assistance"
     >
@@ -50,9 +50,9 @@ function AssistanceRows({
             }}
             onClick={(event) => openInPanel(mention.id, event)}
             aria-label={`Open ${mention.title} agent`}
-            className="flex items-center gap-3 rounded-lg border border-border bg-card/60 px-3 py-2.5 text-sm hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="chat-activity-text grid min-w-0 grid-cols-[1.5rem_minmax(0,1fr)] items-center gap-x-2 gap-y-1 px-2.5 py-2 hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring sm:grid-cols-[1.5rem_minmax(0,1fr)_auto]"
           >
-            <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
+            <span className="flex size-6 shrink-0 items-center justify-center rounded-md bg-primary/10 text-primary">
               <AgentAvatar
                 avatar={child?.labels?.["omnigent.agent_mention_avatar"]}
                 className="size-4"
@@ -60,14 +60,14 @@ function AssistanceRows({
             </span>
             <span className="min-w-0 flex-1">
               <span className="block truncate font-medium">{mention.title}</span>
-              <span className="block truncate text-xs text-muted-foreground">
+              <span className="block truncate text-[length:inherit] text-muted-foreground">
                 {child?.task_summary || "Agent assistance"}
               </span>
             </span>
             <span
               role="status"
               title={error?.message || status?.details}
-              className={`flex shrink-0 items-center gap-1.5 text-xs ${status?.activity === "failed" ? "text-destructive" : "text-muted-foreground"}`}
+              className={`col-start-2 flex min-w-0 items-center gap-1.5 sm:col-start-auto ${status?.activity === "failed" ? "text-destructive" : "text-muted-foreground"}`}
             >
               {status?.activity === "working" ? (
                 <RunningDot />

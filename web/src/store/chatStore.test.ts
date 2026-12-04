@@ -1,3 +1,4 @@
+import { SESSION_MENTION_HINT } from "@/lib/composerMentions";
 // Vitest cases for the chat store.
 //
 // `switchTo` opens the session SSE stream and hydrates session
@@ -3138,6 +3139,67 @@ describe("chatStore — send (first-send ordering)", () => {
       method: (init as RequestInit | undefined)?.method ?? "GET",
     }));
     expect(calls).toEqual([{ url: "/v1/sessions/conv_existing/events", method: "POST" }]);
+  });
+
+  it.each([false, true])(
+    "dispatches registered-agent tags after parent creation (existing=%s)",
+    async (existing) => {
+      if (existing)
+        useChatStore.setState({ conversationId: "parent", abortController: new AbortController() });
+      fetchMock.mockImplementation((input, init) => {
+        if (String(input) === "/v1/sessions" && init?.method === "POST") {
+          const child = JSON.parse(init.body as string).parent_session_id != null;
+          return Promise.resolve(
+            mockResponse({
+              id: child ? "child" : "parent",
+              agent_id: child ? "reviewer" : "lead",
+              status: "idle",
+            }),
+          );
+        }
+        return defaultFetchHandler(input, init);
+      });
+      await useChatStore
+        .getState()
+        .send(
+          `[Session: "Reviewer" id=agent:reviewer subagent=no] review this\n\n${SESSION_MENTION_HINT}`,
+          "lead",
+        );
+      const posts = fetchMock.mock.calls.filter(([, init]) => init?.method === "POST");
+      expect(posts.map(([url]) => String(url))).toEqual([
+        ...(!existing ? ["/v1/sessions"] : []),
+        "/v1/sessions",
+        "/v1/sessions/child/events",
+        "/v1/sessions/parent/events",
+      ]);
+      expect(JSON.parse(posts[existing ? 0 : 1]![1]!.body as string)).toMatchObject({
+        parent_session_id: "parent",
+        agent_id: "reviewer",
+      });
+      const parent = JSON.parse(posts.at(-1)![1]!.body as string);
+      expect(parent.data.content[0].text).toContain("id=child subagent=yes");
+      expect(parent.data.content[0].text).not.toContain("id=agent:reviewer");
+    },
+  );
+
+  it("does not deliver the parent message when registered-agent creation fails", async () => {
+    useChatStore.setState({ conversationId: "parent", abortController: new AbortController() });
+    fetchMock.mockImplementation((input, init) => {
+      if (String(input) === "/v1/sessions" && init?.method === "POST") {
+        return Promise.resolve(mockResponse({ detail: "Forbidden" }, { status: 403, ok: false }));
+      }
+      return defaultFetchHandler(input, init);
+    });
+    await useChatStore
+      .getState()
+      .send(
+        `[Session: "Reviewer" id=agent:reviewer subagent=no] review this\n\n${SESSION_MENTION_HINT}`,
+        "lead",
+      );
+    expect(fetchMock.mock.calls.some(([url]) => String(url) === "/v1/sessions/parent/events")).toBe(
+      false,
+    );
+    expect(useChatStore.getState().failedSendDraft?.text).toContain("id=agent:reviewer");
   });
 
   it("invalidates conversations after every postEvent (existing-session sidebar reorder)", async () => {

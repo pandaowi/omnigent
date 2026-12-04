@@ -42,6 +42,11 @@
 //     stream, fetches the items snapshot, and merges into blocks
 //     deduping by item id.
 
+import {
+  dispatchAgentMentions,
+  pendingAgentMentions,
+  type AgentMentionDispatches,
+} from "@/lib/agentMentions";
 import type { InfiniteData, QueryClient } from "@tanstack/react-query";
 import { create } from "zustand";
 import type {
@@ -2199,6 +2204,8 @@ export interface PendingInitialPrompt {
 // state through navigate() → useLocation()). Both surfaces share this
 // module-level singleton, so it works identically standalone and embedded.
 const pendingInitialPrompts = new Map<string, PendingInitialPrompt>();
+// Keep partial child dispatches across retries of the same first message.
+const initialAgentDispatches = new Map<string, AgentMentionDispatches>();
 
 /**
  * Stash the first message for a freshly created conversation so ChatPage
@@ -3015,9 +3022,17 @@ export const useChatStore = create<ChatState>((_rootSet, get) => ({
       // a prior successful upload of the same File so a retry after a
       // post-phase failure doesn't re-upload — and orphan — blobs that landed.
       const fileBlocks = await uploadFileBlocks(sessionId, files ?? []);
+      if (initialDraft && !initialSendPending()) return;
+      const invitedAgents = pendingAgentMentions(text);
+      let sentText = text;
+      if (invitedAgents.length > 0) {
+        const dispatches = initialAgentDispatches.get(stableId) ?? new Map();
+        initialAgentDispatches.set(stableId, dispatches);
+        sentText = await dispatchAgentMentions(sessionId, text, invitedAgents, dispatches);
+      }
       const serverContent: ContentBlock[] = [
         ...fileBlocks,
-        ...(text.trim() ? [{ type: "input_text" as const, text }] : []),
+        ...(sentText.trim() ? [{ type: "input_text" as const, text: sentText }] : []),
       ];
       if (initialDraft && !initialSendPending()) return;
 
@@ -3030,7 +3045,7 @@ export const useChatStore = create<ChatState>((_rootSet, get) => ({
       // upload can outlive a switch away, and leaving the bubble on
       // `pending:<filename>` ids means the consumed fallback commits those
       // placeholders as if they were real attachments.
-      if (fileBlocks.length > 0) {
+      if (fileBlocks.length > 0 || invitedAgents.length > 0) {
         setterFor(sessionId)((s) => ({
           pendingUserMessages: s.pendingUserMessages.map((p) =>
             p.tempId === tempId ? { ...p, content: serverContent } : p,
@@ -3110,6 +3125,7 @@ export const useChatStore = create<ChatState>((_rootSet, get) => ({
           ),
         }));
       }
+      initialAgentDispatches.delete(stableId);
       // Note: native-terminal messages return a `pending_id`, but the
       // optimistic bubble deliberately keeps its client temp id as its
       // stable React key — swapping it to the server id mid-send forces

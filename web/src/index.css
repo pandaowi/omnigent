@@ -2122,6 +2122,34 @@ html[data-electron-mac] .breadcrumb-folder {
   container: chat-column / inline-size;
 }
 
+/* Keep transcript activity subordinate to replies without changing Appearance preferences. */
+.session-chat-transcript {
+  --text-message: max(12px, calc(var(--text-ui) - 1px));
+  --text-message--line-height: 1.6;
+  --chat-activity-font-size: max(12px, calc(var(--text-ui) - 2px));
+}
+
+.chat-activity-text {
+  font-size: var(--chat-activity-font-size, var(--text-sm));
+  line-height: 1.4;
+}
+
+.session-chat-transcript .message-markdown :is(h1, h2, h3, h4, h5, h6) {
+  margin-block: 1.2em 0.5em;
+}
+
+.session-chat-transcript [data-streamdown="heading-1"] {
+  font-size: 1.4em;
+}
+
+.session-chat-transcript [data-streamdown="heading-2"] {
+  font-size: 1.25em;
+}
+
+.session-chat-transcript [data-streamdown="heading-3"] {
+  font-size: 1.1em;
+}
+
 .is-assistant {
   --chat-prose-width: 80ch;
 }

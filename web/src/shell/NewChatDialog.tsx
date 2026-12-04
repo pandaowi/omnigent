@@ -397,6 +397,8 @@ import { nextPushedSession } from "@/lib/sessionUpdatesSocket";
 import { CLIENT_CREATE_TOKEN_LABEL, newTempConversation } from "@/lib/tempConversationId";
 import { FileMentionMenu } from "@/components/FileMentionMenu";
 import { FileDropOverlay } from "@/components/FileDropOverlay";
+import { useAgentMentions } from "@/hooks/useAgentMentions";
+import { pendingAgentMentions } from "@/lib/agentMentions";
 import { useMentionBrowser } from "@/hooks/useMentionBrowser";
 import { useDebouncedValue } from "@/hooks/useDebouncedValue";
 import {
@@ -5719,6 +5721,7 @@ function NewChatLandingContent({
     debouncedQuery: useDebouncedValue(mention?.query ?? "", MENTION_SEARCH_DEBOUNCE_MS),
     currentSessionId: null,
   });
+  const mentionAgents = useAgentMentions(mention?.query ?? null, effectiveAgentId);
   const mirrorRef = useRef<HTMLDivElement>(null);
   // Closed-but-loading window: don't let Enter send the half-typed "@dir/".
   // ``isPlaceholderData`` covers the drill-down window where react-query is
@@ -5750,6 +5753,7 @@ function NewChatLandingContent({
     setMention,
     mentionEntries,
     sessionEntries,
+    agentEntries: mentionAgents.entries,
     text: message,
     setText: setMessage,
     textareaRef,
@@ -6583,7 +6587,10 @@ function NewChatLandingContent({
         ? null
         : matchSkillInvocation(initialPrompt, availableSkills);
       const serverOwnsInitialInput =
-        sandboxSelected && info !== "loading" && info.durable_initial_input === true;
+        sandboxSelected &&
+        info !== "loading" &&
+        info.durable_initial_input === true &&
+        pendingAgentMentions(initialPrompt).length === 0;
       if (!serverOwnsInitialInput) undeliveredPrompt = { text: initialPrompt, skill, files };
       const initialInput =
         skill !== null
@@ -7690,7 +7697,7 @@ function NewChatLandingContent({
                     detectMentionAt(
                       e.target.value,
                       e.target.selectionStart ?? e.target.value.length,
-                      sessionEntries.map((session) => session.title),
+                      [...mentionAgents.entries, ...sessionEntries].map((session) => session.title),
                     ),
                   );
                 },
@@ -7756,20 +7763,26 @@ function NewChatLandingContent({
                       />
                     )}
                     {/* "@"-file-mention browser — native terminal agents with a workspace */}
-                    {(mentionOpen || mentionListingPending) && (
-                      <FileMentionMenu
-                        currentDir={mentionDir}
-                        query={mention?.query ?? ""}
-                        fileQuery={mentionFilter}
-                        activeIndex={mentionIndex}
-                        entries={mentionEntries}
-                        loading={mentionListingPending}
-                        onOpenDir={openMentionDir}
-                        onAttach={attachMention}
-                        sessionMenu={sessionMenu}
-                        onAttachSession={attachSession}
-                      />
-                    )}
+                    {mention !== null &&
+                      (mentionOpen ||
+                        mentionListingPending ||
+                        mentionAgents.loading ||
+                        mentionAgents.error) && (
+                        <FileMentionMenu
+                          currentDir={mentionDir}
+                          query={mention?.query ?? ""}
+                          fileQuery={mentionFilter}
+                          activeIndex={mentionIndex}
+                          entries={mentionEntries}
+                          loading={mentionListingPending}
+                          agentsLoading={mentionAgents.loading}
+                          agentsError={mentionAgents.error}
+                          onOpenDir={openMentionDir}
+                          onAttach={attachMention}
+                          sessionMenu={sessionMenu}
+                          onAttachSession={attachSession}
+                        />
+                      )}
                   </>
                 ),
                 inputHint: (

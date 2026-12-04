@@ -743,7 +743,7 @@ function TurnWorkedFold({
       >
         {/* The grow-in collapses this wrapper; the trigger's padding would floor it. */}
         <div>
-          <CollapsibleTrigger className="flex cursor-pointer items-center gap-2 rounded-sm py-1 text-left text-muted-foreground text-ui outline-none transition-colors hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50">
+          <CollapsibleTrigger className="chat-activity-text flex min-h-9 cursor-pointer items-center gap-1.5 rounded-sm py-1 text-left text-muted-foreground outline-none transition-colors hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50">
             <span className="shrink-0">{label}</span>
             <ChevronRightIcon className="size-2.5 shrink-0 transition-transform group-data-[state=open]/turn-fold:rotate-90" />
           </CollapsibleTrigger>
@@ -798,7 +798,9 @@ function partitionToolRun(run: RenderItem[], isStreamingRun: boolean): ToolRunFr
   if (run.length <= 4) {
     return run.map((tool, index) => ({ kind: "standalone", tool, index }));
   }
-  const tailStart = isStreamingRun ? Math.max(0, run.length - STREAMING_TAIL) : Math.max(0, run.length - 2);
+  const tailStart = isStreamingRun
+    ? Math.max(0, run.length - STREAMING_TAIL)
+    : Math.max(0, run.length - 2);
   const fragments: ToolRunFragment[] = [];
   let group: RenderItem[] = [];
   const flushGroup = () => {

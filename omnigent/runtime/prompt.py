@@ -14,6 +14,7 @@ from omnigent.entities import (
     MessageData,
     NativeToolData,
 )
+from omnigent.harness_aliases import canonicalize_harness
 from omnigent.inner.native_attachments import expand_framework_notices
 from omnigent.runtime.mcp_tool_result import decode_mcp_image_result
 from omnigent.runtime.tool_result_replay import (
@@ -84,6 +85,14 @@ WORKSPACE_IMAGE_INSTRUCTION = (
     "remote image URLs and files outside the workspace cannot be displayed."
 )
 
+CODEX_DIRECT_TOOL_INSTRUCTION = (
+    "Tool invocation: this Codex session exposes native shell and Omnigent tools "
+    "as direct function calls. Call exec_command and sys_session_send directly "
+    "through their advertised function interfaces. JavaScript Code Mode is disabled; "
+    "do not call exec, evaluate JavaScript to dispatch tools, or access tools.exec_command "
+    "or tools.sys_session_send. For independent work, issue separate direct calls."
+)
+
 
 def _framework_instructions_for(spec: AgentSpec) -> list[str]:
     """
@@ -104,6 +113,8 @@ def _framework_instructions_for(spec: AgentSpec) -> list[str]:
     :returns: The applicable spec-level framework instructions.
     """
     instructions: list[str] = []
+    if canonicalize_harness(spec.executor.harness_kind) == "codex":
+        instructions.append(CODEX_DIRECT_TOOL_INSTRUCTION)
     dispatches_web_researcher = any(entry.name == "web_fetch" for entry in spec.tools.builtins)
     if spec.tools.agents or spec.spawn or dispatches_web_researcher:
         instructions.append(SUBAGENT_WAKE_NOTICE_INSTRUCTION)

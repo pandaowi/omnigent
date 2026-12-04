@@ -3417,6 +3417,9 @@ class _CodexAppServerSession:
         argv = [self._worker_launch.launch_path, "app-server"]
         for override in overrides:
             argv.extend(["-c", override])
+        # Feature gates are startup-only; bridge tools need the direct-call surface.
+        if self._tool_executor is not None:
+            argv.extend(["-c", "features.code_mode=false", "-c", "features.code_mode_host=false"])
         spawn_argv = argv
         pass_fds: tuple[int, ...] = ()
         liveness_read_fd: int | None = None
