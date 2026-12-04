@@ -1,7 +1,7 @@
 {
   "name": "omnigent-desktop-electron",
   "productName": "IPLabs",
-  "version": "0.23.0",
+  "version": "0.24.0",
   "description": "IPLabs desktop shell (Electron edition) — a thin native wrapper around the server-served web UI.",
   "private": true,
   "main": "src/main.js",
@@ -18,11 +18,11 @@
     "start": "electron .",
     "dev": "electron .",
     "test": "node --test",
-    "build": "electron-builder -c.appId=ai.omnigent.desktop-dev -c.productName='Omnigent Dev' -c.directories.output=dist-dev -c.extraMetadata.omnigentBuild=dev",
-    "build:mac": "electron-builder --mac -c.appId=ai.omnigent.desktop-dev -c.productName='Omnigent Dev' -c.directories.output=dist-dev -c.extraMetadata.omnigentBuild=dev",
+    "build": "electron-builder -c.appId=ai.omnigent.desktop-dev -c.productName='Omnigent Dev' -c.directories.output=dist-dev -c.extraMetadata.omnigentBuild=dev -c.electronFuses.enableNodeCliInspectArguments=true",
+    "build:mac": "electron-builder --mac -c.appId=ai.omnigent.desktop-dev -c.productName='Omnigent Dev' -c.directories.output=dist-dev -c.extraMetadata.omnigentBuild=dev -c.electronFuses.enableNodeCliInspectArguments=true",
     "build:mac:release": "OMNIGENT_NOTARIZE_DMG=true electron-builder --mac -c.mac.notarize=true -c.dmg.sign=true",
-    "build:linux": "electron-builder --linux -c.appId=ai.omnigent.desktop-dev -c.productName='Omnigent Dev' -c.directories.output=dist-dev -c.extraMetadata.omnigentBuild=dev",
-    "build:win": "electron-builder --win -c.appId=ai.omnigent.desktop-dev -c.productName='Omnigent Dev' -c.directories.output=dist-dev -c.extraMetadata.omnigentBuild=dev",
+    "build:linux": "electron-builder --linux -c.appId=ai.omnigent.desktop-dev -c.productName='Omnigent Dev' -c.directories.output=dist-dev -c.extraMetadata.omnigentBuild=dev -c.electronFuses.enableNodeCliInspectArguments=true",
+    "build:win": "electron-builder --win -c.appId=ai.omnigent.desktop-dev -c.productName='Omnigent Dev' -c.directories.output=dist-dev -c.extraMetadata.omnigentBuild=dev -c.electronFuses.enableNodeCliInspectArguments=true",
     "build:overlay": "pnpm --filter web run build:overlay && pnpm --filter web run build:server-selector-v2",
     "predev": "pnpm run build:overlay",
     "prestart": "pnpm run build:overlay",
@@ -54,6 +54,17 @@
     ],
     "afterPack": "build/afterPack.js",
     "afterAllArtifactBuild": "build/afterAllArtifactBuild.js",
+    "asarUnpack": [
+      "**/*.node"
+    ],
+    "electronFuses": {
+      "runAsNode": false,
+      "enableNodeOptionsEnvironmentVariable": false,
+      "enableNodeCliInspectArguments": false,
+      "enableEmbeddedAsarIntegrityValidation": true,
+      "onlyLoadAppFromAsar": true,
+      "resetAdHocDarwinSignature": true
+    },
     "files": [
       "src/**/*",
       "about/**/*",
@@ -68,7 +79,14 @@
       "connection-loading/**/*",
       "reconnect-overlay/**/*",
       "icons/**/*",
-      "overlay/**/*"
+      "overlay/**/*",
+      {
+        "from": "../../node_modules/.pnpm/@napi-rs+keyring-darwin-arm64@2.1.2/node_modules/@napi-rs/keyring-darwin-arm64",
+        "to": "node_modules/@napi-rs/keyring-darwin-arm64",
+        "filter": [
+          "**/*"
+        ]
+      }
     ],
     "extraResources": [
       {
