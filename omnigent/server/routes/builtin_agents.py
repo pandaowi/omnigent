@@ -397,6 +397,29 @@ def create_builtin_agents_router(
             raise HTTPException(status_code=403, detail="Global administrator privileges required")
         return await editable_agent(request, agent_id)
 
+    @router.get("/agents/assigned-to-division/{division_id}")
+    async def list_division_agents(request: Request, division_id: str) -> AgentList:
+        user_id = _require_user(request, auth_provider)
+        if user_id is None:
+            raise HTTPException(status_code=401, detail="Authentication required")
+        is_admin = permission_store.is_admin(user_id) if permission_store else False
+        if not is_admin and not await asyncio.to_thread(
+            org_store.is_user_supervisor, user_id, division_id
+        ):
+            raise HTTPException(status_code=403, detail="division supervisor or admin required")
+        if await asyncio.to_thread(org_store.get_organization, division_id) is None:
+            raise HTTPException(status_code=404, detail="Division not found")
+        ids = await asyncio.to_thread(org_store.get_agents_assigned_to_division, division_id)
+        agents = await asyncio.to_thread(agent_store.get_many, ids)
+        data = await asyncio.to_thread(
+            lambda: [
+                _to_agent_object(agents[agent_id], agent_cache)
+                for agent_id in ids
+                if agent_id in agents and agents[agent_id].kind == "user"
+            ]
+        )
+        return AgentList(data=data, has_more=False)
+
     @router.get("/agents/{agent_id}/divisions")
     async def get_agent_divisions(request: Request, agent_id: str) -> AgentDivisionAssignment:
         await require_assignment_admin(request, agent_id)

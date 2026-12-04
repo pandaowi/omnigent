@@ -1,9 +1,8 @@
 /**
  * Divisions & Organizations Management Page (/settings/divisions).
  *
- * Dedicated RBAC management for Organizational Divisions:
- * - Admin: Create/delete divisions, designate division supervisors, and allocate runners & models to divisions.
- * - Supervisor: View their assigned division, allocated runner machines/models, and team members.
+ * Division information and shared resources; user membership is managed in Members.
+ * Admins allocate division Runners/models; supervisors inspect their assigned resources.
  */
 
 import { useCallback, useEffect, useState } from "react";
@@ -37,7 +36,9 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { useIsAdmin } from "@/hooks/useIsAdmin";
-import { listUsers, type AccountListEntry } from "@/lib/accountsApi";
+import { AgentAvatar } from "@/components/AgentAvatar";
+import { Link } from "@/lib/routing";
+import { authenticatedFetch } from "@/lib/identity";
 import {
   type OrganizationItem,
   type OrganizationDetail,
@@ -47,9 +48,6 @@ import {
   fetchOrganizationDetails,
   createOrganization,
   deleteOrganization,
-  addMemberToOrganization,
-  removeMemberFromOrganization,
-  updateOrganizationMemberRole,
   fetchHostsList,
   fetchRunnerReadyHarnesses,
   assignOrgToHost,
@@ -61,7 +59,6 @@ export function DivisionsPage() {
 
   const [organizations, setOrganizations] = useState<OrganizationItem[]>([]);
   const [hosts, setHosts] = useState<HostItem[]>([]);
-  const [allUsers, setAllUsers] = useState<AccountListEntry[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
   const [modelSearch, setModelSearch] = useState("");
@@ -72,11 +69,12 @@ export function DivisionsPage() {
   const [newOrgName, setNewOrgName] = useState("");
   const [newOrgDesc, setNewOrgDesc] = useState("");
 
-  // Manage Division Detail Modal (Members & Supervisors)
+  // Division resources are read-only; user management lives in Members.
   const [selectedOrgDetail, setSelectedOrgDetail] = useState<OrganizationDetail | null>(null);
-  const [showMembersModal, setShowMembersModal] = useState(false);
-  const [newMemberUsername, setNewMemberUsername] = useState("");
-  const [newMemberRole, setNewMemberRole] = useState<string>("member");
+  const [showDetailModal, setShowDetailModal] = useState(false);
+  const [divisionAgents, setDivisionAgents] = useState<
+    { id: string; name: string; display_name?: string | null; avatar?: string | null }[]
+  >([]);
 
   // Assign Runner to Division Modal
   const [showAssignRunnerModal, setShowAssignRunnerModal] = useState(false);
@@ -89,14 +87,9 @@ export function DivisionsPage() {
   const loadData = useCallback(async () => {
     setLoading(true);
     try {
-      const [orgs, hostList, usersList] = await Promise.all([
-        fetchOrganizations(),
-        fetchHostsList(),
-        listUsers().catch(() => []),
-      ]);
+      const [orgs, hostList] = await Promise.all([fetchOrganizations(), fetchHostsList()]);
       setOrganizations(orgs);
       setHosts(hostList);
-      setAllUsers(usersList ?? []);
     } catch {
       toast.error("Failed to load divisions");
     } finally {
@@ -146,78 +139,22 @@ export function DivisionsPage() {
     }
   };
 
-  // Open Members & Supervisor Modal
-  const openManageMembers = async (org: OrganizationItem) => {
+  const openDivisionDetails = async (org: OrganizationItem) => {
     setActionLoading(true);
-    const detail = await fetchOrganizationDetails(org.id);
-    setActionLoading(false);
-    if (detail) {
+    try {
+      const [detail, response] = await Promise.all([
+        fetchOrganizationDetails(org.id),
+        authenticatedFetch(`/v1/agents/assigned-to-division/${encodeURIComponent(org.id)}`),
+      ]);
+      if (!detail || !response.ok) throw new Error("Division resources unavailable");
+      const agents = await response.json();
       setSelectedOrgDetail(detail);
-      setNewMemberUsername("");
-      setNewMemberRole("member");
-      setShowMembersModal(true);
-    } else {
-      toast.error("Failed to fetch division details");
-    }
-  };
-
-  // Add Member to Division
-  const handleAddMember = async () => {
-    if (!selectedOrgDetail || !newMemberUsername.trim()) return;
-    setActionLoading(true);
-    const ok = await addMemberToOrganization(
-      selectedOrgDetail.id,
-      newMemberUsername.trim(),
-      newMemberRole,
-    );
-    setActionLoading(false);
-    if (ok) {
-      toast.success(`Added ${newMemberUsername} to ${selectedOrgDetail.name}`);
-      setNewMemberUsername("");
-      setNewMemberRole("member");
-      const updated = await fetchOrganizationDetails(selectedOrgDetail.id);
-      setSelectedOrgDetail(updated);
-      void loadData();
-    } else {
-      toast.error("Failed to add member to division");
-    }
-  };
-
-  // Toggle Member Role between Member and Supervisor
-  const handleToggleSupervisor = async (userId: string, currentRole: string) => {
-    if (!selectedOrgDetail) return;
-    const newRole = currentRole === "supervisor" ? "member" : "supervisor";
-    setActionLoading(true);
-    const ok = await updateOrganizationMemberRole(selectedOrgDetail.id, userId, newRole);
-    setActionLoading(false);
-    if (ok) {
-      toast.success(
-        newRole === "supervisor"
-          ? `Promoted ${userId} to Supervisor`
-          : `Reverted ${userId} to Member`,
-      );
-      const updated = await fetchOrganizationDetails(selectedOrgDetail.id);
-      setSelectedOrgDetail(updated);
-      void loadData();
-    } else {
-      toast.error("Failed to update role");
-    }
-  };
-
-  // Remove Member from Division
-  const handleRemoveMember = async (userId: string) => {
-    if (!selectedOrgDetail) return;
-    if (!confirm(`Remove ${userId} from ${selectedOrgDetail.name}?`)) return;
-    setActionLoading(true);
-    const ok = await removeMemberFromOrganization(selectedOrgDetail.id, userId);
-    setActionLoading(false);
-    if (ok) {
-      toast.success(`Removed ${userId}`);
-      const updated = await fetchOrganizationDetails(selectedOrgDetail.id);
-      setSelectedOrgDetail(updated);
-      void loadData();
-    } else {
-      toast.error("Failed to remove member");
+      setDivisionAgents(agents.data);
+      setShowDetailModal(true);
+    } catch {
+      toast.error("Failed to load division resources. Try again.");
+    } finally {
+      setActionLoading(false);
     }
   };
 
@@ -311,9 +248,6 @@ export function DivisionsPage() {
       .toLowerCase()
       .includes(search.trim().toLowerCase()),
   );
-  const availableMembers = allUsers.filter(
-    (user) => !selectedOrgDetail?.members.some((member) => member.user_id === user.id),
-  );
   const modalClass =
     "h-[min(640px,calc(100vh-4rem))] !flex flex-col !rounded-xl p-0 gap-0 overflow-hidden sm:max-w-2xl";
 
@@ -339,8 +273,8 @@ export function DivisionsPage() {
           </div>
           <p className="mt-2 max-w-xl text-sm text-muted-foreground">
             {isAdmin
-              ? "Organize members, designate supervisors, and manage division access to Runners and models."
-              : "View your division, its members, and assigned Runners."}
+              ? "Manage division information and shared Runner, model, and agent resources."
+              : "View your division, its supervisors, and shared Runner and agent resources. Manage people in Members."}
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -469,7 +403,7 @@ export function DivisionsPage() {
                         type="button"
                         className="flex max-w-full items-center gap-2 rounded text-left font-medium hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                         disabled={actionLoading}
-                        onClick={() => void openManageMembers(org)}
+                        onClick={() => void openDivisionDetails(org)}
                       >
                         <span className="flex size-7 shrink-0 items-center justify-center rounded-md bg-link/10 text-link">
                           <Building2Icon className="size-4" />
@@ -540,12 +474,12 @@ export function DivisionsPage() {
                           variant="outline"
                           size="sm"
                           className="h-8 w-24 justify-center"
-                          aria-label={`Manage members of ${org.name}`}
+                          aria-label={`View resources for ${org.name}`}
                           disabled={actionLoading}
-                          onClick={() => void openManageMembers(org)}
+                          onClick={() => void openDivisionDetails(org)}
                         >
-                          <UsersIcon className="size-3.5 text-status-green" />
-                          Members
+                          <Building2Icon className="size-3.5 text-link" />
+                          Details
                         </Button>
                         {isAdmin && (
                           <>
@@ -582,7 +516,7 @@ export function DivisionsPage() {
         </div>
         <div className="border-t border-border px-4 py-3 text-xs text-muted-foreground">
           {isAdmin
-            ? "Manage membership and Runner access separately for each division."
+            ? "Manage shared division resources here. Use Members for membership, roles, and individual access."
             : "Your division determines the Runners and models available to your team."}
         </div>
       </section>
@@ -644,149 +578,112 @@ export function DivisionsPage() {
         </DialogContent>
       </Dialog>
 
-      <Dialog
-        open={showMembersModal}
-        onOpenChange={(open) => {
-          if (!actionLoading) setShowMembersModal(open);
-        }}
-      >
+      <Dialog open={showDetailModal} onOpenChange={setShowDetailModal}>
         <DialogContent className={modalClass}>
           <DialogHeader className="shrink-0 border-b border-border p-5">
-            <DialogTitle>Members of {selectedOrgDetail?.name}</DialogTitle>
+            <DialogTitle>{selectedOrgDetail?.name}</DialogTitle>
             <DialogDescription>
-              {isAdmin
-                ? "Manage division membership and designate supervisors."
-                : "View division members and add people to your team."}
+              Division information and shared resources. Manage people in Members.
             </DialogDescription>
           </DialogHeader>
           <div className="min-h-0 flex-1 space-y-5 overflow-y-auto p-5">
-            <section aria-label="Add division member" className="space-y-3">
-              <h2 className="text-sm font-semibold">Add member</h2>
-              {availableMembers.length > 0 ? (
-                <div className="flex flex-wrap items-end gap-2">
-                  <div className="min-w-40 flex-1">
-                    <label htmlFor="division-new-member" className="mb-2 block text-xs font-medium">
-                      Member
-                    </label>
-                    <Select
-                      value={newMemberUsername}
-                      onValueChange={setNewMemberUsername}
-                      disabled={actionLoading}
-                    >
-                      <SelectTrigger id="division-new-member" className="w-full">
-                        <SelectValue placeholder="Choose a member" />
-                      </SelectTrigger>
-                      <SelectContent position="popper" align="start">
-                        {availableMembers.map((user) => (
-                          <SelectItem key={user.id} value={user.id}>
-                            {user.id}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                  </div>
-                  {isAdmin && (
-                    <div className="w-36">
-                      <label htmlFor="division-new-role" className="mb-2 block text-xs font-medium">
-                        Role
-                      </label>
-                      <Select
-                        value={newMemberRole}
-                        onValueChange={setNewMemberRole}
-                        disabled={actionLoading}
-                      >
-                        <SelectTrigger id="division-new-role" className="w-full">
-                          <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent position="popper" align="start">
-                          <SelectItem value="member">Member</SelectItem>
-                          <SelectItem value="supervisor">Supervisor</SelectItem>
-                        </SelectContent>
-                      </Select>
-                    </div>
-                  )}
-                  <Button
-                    size="sm"
-                    className="h-8"
-                    disabled={actionLoading || !newMemberUsername}
-                    onClick={() => void handleAddMember()}
-                  >
-                    Add member
-                  </Button>
+            <section className="ui-card space-y-3" aria-label="Division overview">
+              <p className="text-sm text-muted-foreground">
+                {selectedOrgDetail?.description || "No description provided."}
+              </p>
+              <dl className="grid grid-cols-2 gap-4 text-sm">
+                <div>
+                  <dt className="text-xs text-muted-foreground">Members</dt>
+                  <dd className="mt-1 tabular-nums">{selectedOrgDetail?.members.length || 0}</dd>
                 </div>
-              ) : (
-                <p className="text-xs text-muted-foreground">No additional members available.</p>
-              )}
+                <div>
+                  <dt className="text-xs text-muted-foreground">Supervisors</dt>
+                  <dd className="mt-1">
+                    {selectedOrgDetail?.members
+                      .filter((member) => ["supervisor", "admin", "lead"].includes(member.role))
+                      .map((member) => member.user_id)
+                      .join(", ") || "Unassigned"}
+                  </dd>
+                </div>
+              </dl>
             </section>
-            <section className="border-t border-border pt-5" aria-label="Division members">
-              <div className="mb-3 flex items-center gap-2">
-                <h2 className="text-sm font-semibold">Members</h2>
-                <Badge variant="secondary">{selectedOrgDetail?.members.length || 0}</Badge>
-              </div>
-              <div className="divide-y divide-border rounded-lg border border-border">
-                {selectedOrgDetail?.members.length === 0 ? (
-                  <p className="p-5 text-sm text-muted-foreground">
-                    No members in this division yet.
-                  </p>
-                ) : (
-                  selectedOrgDetail?.members.map((member) => (
-                    <div
-                      key={member.user_id}
-                      className="flex flex-wrap items-center justify-between gap-3 p-3"
-                    >
-                      <div className="flex min-w-0 items-center gap-3">
-                        <div
-                          aria-hidden="true"
-                          className="flex size-8 shrink-0 items-center justify-center rounded-full border border-border bg-muted text-xs text-muted-foreground"
-                        >
-                          {member.user_id.slice(0, 2).toUpperCase()}
-                        </div>
-                        <div className="min-w-0">
-                          <p className="break-words text-sm font-medium">{member.user_id}</p>
-                          <p className="mt-1 text-xs text-muted-foreground">
-                            {member.role === "supervisor" ? "Supervisor" : "Member"}
-                          </p>
-                        </div>
+            <section
+              className="ui-card border-t border-border pt-4"
+              aria-label="Division Runners and models"
+            >
+              <h2 className="mb-3 flex items-center gap-2 text-sm font-semibold">
+                <ServerIcon className="size-4 text-link" />
+                Runners and models
+              </h2>
+              <div className="space-y-3">
+                {selectedOrgDetail?.assigned_hosts?.length ? (
+                  selectedOrgDetail.assigned_hosts.map((id) => {
+                    const host = hosts.find((entry) => entry.host_id === id);
+                    const policy = selectedOrgDetail.assigned_host_details?.find(
+                      (entry) => entry.host_id === id,
+                    );
+                    return (
+                      <div key={id} className="rounded-lg border border-border p-3 text-sm">
+                        <p className="font-medium">
+                          {host?.name || id}
+                          <span className="ml-2 text-xs text-muted-foreground">
+                            {host?.status || "Status unavailable"}
+                          </span>
+                        </p>
+                        <p className="mt-1 break-words text-xs text-muted-foreground">
+                          {!policy
+                            ? "Model policy unavailable"
+                            : policy.allowed_models === null
+                              ? "All models"
+                              : policy.allowed_models.length
+                                ? policy.allowed_models.join(", ")
+                                : "No models allowed"}
+                        </p>
                       </div>
-                      {isAdmin && (
-                        <div className="flex items-center gap-1">
-                          <Button
-                            variant="outline"
-                            size="sm"
-                            disabled={actionLoading}
-                            onClick={() => void handleToggleSupervisor(member.user_id, member.role)}
-                            aria-label={`${member.role === "supervisor" ? "Demote" : "Promote"} ${member.user_id}`}
-                          >
-                            {member.role === "supervisor" ? "Make member" : "Make supervisor"}
-                          </Button>
-                          <Button
-                            variant="ghost"
-                            size="icon"
-                            className="size-8 text-muted-foreground hover:text-destructive"
-                            aria-label={`Remove member ${member.user_id}`}
-                            disabled={actionLoading}
-                            onClick={() => void handleRemoveMember(member.user_id)}
-                          >
-                            <Trash2Icon className="size-3.5" />
-                          </Button>
-                        </div>
-                      )}
-                    </div>
+                    );
+                  })
+                ) : (
+                  <p className="text-sm text-muted-foreground">No Runners assigned.</p>
+                )}
+              </div>
+            </section>
+            <section
+              className="ui-card border-t border-border pt-4"
+              aria-label="Division agents and teams"
+            >
+              <h2 className="mb-3 text-sm font-semibold">Agents &amp; Teams</h2>
+              <div className="space-y-2">
+                {divisionAgents.length ? (
+                  divisionAgents.map((agent) => (
+                    <Link
+                      key={agent.id}
+                      to={`/settings/custom-agents/${encodeURIComponent(agent.id)}`}
+                      className="flex items-center gap-2 rounded-lg border border-border p-3 text-sm hover:bg-muted/30"
+                    >
+                      <span className="flex size-7 items-center justify-center rounded-md bg-primary/10 text-primary">
+                        <AgentAvatar avatar={agent.avatar} className="size-4" />
+                      </span>
+                      <span>{agent.display_name || agent.name}</span>
+                    </Link>
                   ))
+                ) : (
+                  <p className="text-sm text-muted-foreground">
+                    No agents or teams assigned to this division.
+                  </p>
                 )}
               </div>
             </section>
           </div>
           <footer className="flex shrink-0 items-center justify-between gap-3 border-t border-border p-4">
-            <span className="text-xs text-muted-foreground">
-              Membership changes are saved immediately.
-            </span>
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={actionLoading}
-              onClick={() => setShowMembersModal(false)}
-            >
+            <Button asChild size="sm">
+              <Link
+                to={`/settings/members?division=${encodeURIComponent(selectedOrgDetail?.id || "")}`}
+              >
+                <UsersIcon className="size-3.5" />
+                Manage members
+              </Link>
+            </Button>
+            <Button variant="outline" size="sm" onClick={() => setShowDetailModal(false)}>
               Done
             </Button>
           </footer>

@@ -192,6 +192,7 @@ export function settingsNavGroups(
   if (isSupervisor && !isAdmin && !isSingleUser) {
     const spvItems: SettingsNavItem[] = [
       { id: "divisions", label: "My Division", icon: Building2Icon },
+      { id: "members", label: "Members", icon: UsersIcon },
     ];
     groups.push({ title: "Division Management", items: spvItems });
   }

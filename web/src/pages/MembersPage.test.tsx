@@ -54,6 +54,9 @@ vi.mock("@/lib/runnersApi", () => ({
   fetchOrganizations: vi.fn(),
   fetchRunnerReadyHarnesses: vi.fn(),
   updateUserExecution: vi.fn(),
+  addMemberToOrganization: vi.fn(),
+  removeMemberFromOrganization: vi.fn(),
+  updateOrganizationMemberRole: vi.fn(),
 }));
 
 function user(overrides: Partial<AccountListEntry> = {}): AccountListEntry {
@@ -67,9 +70,9 @@ function user(overrides: Partial<AccountListEntry> = {}): AccountListEntry {
   };
 }
 
-function renderPage() {
+function renderPage(route = "/settings/members") {
   return render(
-    <MemoryRouter>
+    <MemoryRouter initialEntries={[route]}>
       <MembersPage />
     </MemoryRouter>,
   );
@@ -401,6 +404,108 @@ describe("grouped member directory", () => {
     expect(screen.queryByText("Finance")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "outsider" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "owner" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Manage division membership for/ })).toBeNull();
     expect(screen.getByText("2 of 2")).toBeInTheDocument();
   });
+});
+
+it("opens Members filtered to the division from its resource detail link", async () => {
+  vi.mocked(accountsApi.listUsers).mockResolvedValue([
+    user({
+      id: "engineer",
+      organizations: [{ id: "engineering", name: "Engineering", role: "member" }],
+    }),
+    user({ id: "analyst", organizations: [{ id: "finance", name: "Finance", role: "member" }] }),
+  ]);
+  vi.mocked(runnersApi.fetchOrganizations).mockResolvedValue([
+    {
+      id: "engineering",
+      name: "Engineering",
+      description: null,
+      created_by: "admin",
+      created_at: 1,
+      member_count: 1,
+    },
+    {
+      id: "finance",
+      name: "Finance",
+      description: null,
+      created_by: "admin",
+      created_at: 1,
+      member_count: 1,
+    },
+  ]);
+  renderPage("/settings/members?division=engineering");
+  expect(await screen.findByText("engineer")).toBeInTheDocument();
+  expect(screen.queryByText("analyst")).toBeNull();
+});
+
+it.each([true, false])(
+  "manages division membership from Members (existing=%s)",
+  async (existing) => {
+    vi.mocked(accountsApi.listUsers).mockResolvedValue([
+      user({
+        organizations: existing ? [{ id: "engineering", name: "Engineering", role: "member" }] : [],
+      }),
+    ]);
+    vi.mocked(runnersApi.fetchOrganizations).mockResolvedValue([
+      {
+        id: "engineering",
+        name: "Engineering",
+        description: null,
+        created_by: "admin",
+        created_at: 1,
+        member_count: 1,
+      },
+    ]);
+    vi.mocked(runnersApi.updateOrganizationMemberRole).mockResolvedValue(true);
+    vi.mocked(runnersApi.addMemberToOrganization).mockResolvedValue(true);
+    renderPage();
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Manage division membership for bob" }),
+    );
+    const dialog = screen.getByRole("dialog");
+    fireEvent.click(within(dialog).getByRole("combobox", { name: "Division role" }));
+    fireEvent.click(await screen.findByRole("option", { name: "Supervisor" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save membership" }));
+    await waitFor(() =>
+      expect(
+        existing ? runnersApi.updateOrganizationMemberRole : runnersApi.addMemberToOrganization,
+      ).toHaveBeenCalledWith("engineering", "bob", "supervisor"),
+    );
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  },
+);
+
+it("removes division membership from Members after confirmation", async () => {
+  vi.mocked(accountsApi.listUsers).mockResolvedValue([
+    user({ organizations: [{ id: "engineering", name: "Engineering", role: "member" }] }),
+  ]);
+  vi.mocked(runnersApi.fetchOrganizations).mockResolvedValue([
+    {
+      id: "engineering",
+      name: "Engineering",
+      description: null,
+      created_by: "admin",
+      created_at: 1,
+      member_count: 1,
+    },
+  ]);
+  vi.mocked(runnersApi.removeMemberFromOrganization).mockResolvedValue(true);
+  const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+  try {
+    renderPage();
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Manage division membership for bob" }),
+    );
+    fireEvent.click(
+      within(screen.getByRole("dialog")).getByRole("button", { name: "Remove membership" }),
+    );
+    await waitFor(() =>
+      expect(runnersApi.removeMemberFromOrganization).toHaveBeenCalledWith("engineering", "bob"),
+    );
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  } finally {
+    confirm.mockRestore();
+  }
 });

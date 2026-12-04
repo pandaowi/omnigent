@@ -197,6 +197,20 @@ async def test_division_agents_are_usable_but_read_only_and_revocable(
             path + "/divisions", headers=ALICE, json={"division_ids": ["engineering"]}
         )
         assert assigned.status_code == 200, assigned.text
+        resources = "/v1/agents/assigned-to-division/engineering"
+        assert (await client.get(resources)).status_code == 401
+        assert (await client.get(resources, headers=BOB)).status_code == 403
+        organizations.update_member_role("engineering", "bob@example.com", "supervisor")
+        assert [
+            agent["id"] for agent in (await client.get(resources, headers=BOB)).json()["data"]
+        ] == [source]
+        assert (await client.get(resources, headers=other)).status_code == 403
+        assert (await client.get("/v1/agents/assigned-to-division/finance", headers=ALICE)).json()[
+            "data"
+        ] == []
+        assert (
+            await client.get("/v1/agents/assigned-to-division/missing", headers=ALICE)
+        ).status_code == 404
         assert [
             agent["id"]
             for agent in (await client.get("/v1/agents", headers=BOB)).json()["shared_agents"]
@@ -221,6 +235,7 @@ async def test_division_agents_are_usable_but_read_only_and_revocable(
         )
         assert visible.id == source
         await client.put(path + "/divisions", headers=ALICE, json={"division_ids": []})
+        assert (await client.get(resources, headers=BOB)).json()["data"] == []
         assert (await client.get(path, headers=BOB)).status_code == 404
         with pytest.raises(OmnigentError):
             await validate_session_agent(

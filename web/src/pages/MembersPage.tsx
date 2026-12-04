@@ -59,11 +59,15 @@ import {
   updateUserExecution,
   fetchRunnerReadyHarnesses,
   fetchOrganizations,
+  addMemberToOrganization,
+  removeMemberFromOrganization,
+  updateOrganizationMemberRole,
 } from "@/lib/runnersApi";
 import { getCurrentIsAdmin, getCurrentIsSupervisor, resolveIdentity } from "@/lib/identity";
 import { useServerInfo } from "@/lib/CapabilitiesContext";
 import { isSingleUserMode } from "@/lib/capabilities";
 import { isBootFallbackInfo } from "@/lib/bootCapabilities";
+import { useSearchParams } from "@/lib/routing";
 import { withBasePath } from "@/lib/basePath";
 import { relativeTime, absoluteTime } from "@/lib/relativeTime";
 
@@ -155,7 +159,19 @@ export function MembersPage() {
 
   // Search and Filter states
   const [searchQuery, setSearchQuery] = useState("");
-  const [filterDivision, setFilterDivision] = useState<string>("all");
+  const [searchParams, setSearchParams] = useSearchParams();
+  const filterDivision = searchParams.get("division") || "all";
+  const setFilterDivision = (division: string) => {
+    const next = new URLSearchParams(searchParams);
+    if (division === "all") next.delete("division");
+    else next.set("division", division);
+    setSearchParams(next, { replace: true });
+  };
+  const [membershipUserId, setMembershipUserId] = useState<string | null>(null);
+  const [membershipDivision, setMembershipDivision] = useState("");
+  const [membershipRole, setMembershipRole] = useState("member");
+  const [membershipSaving, setMembershipSaving] = useState(false);
+  const [membershipError, setMembershipError] = useState<string | null>(null);
   const [filterRole, setFilterRole] = useState<string>("all");
 
   const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(new Set());
@@ -275,6 +291,33 @@ export function MembersPage() {
     ],
     [memberGroups],
   );
+
+  const membershipUser = directoryUsers.find((user) => user.id === membershipUserId);
+  const saveMembership = async (remove = false) => {
+    if (!meIsAdmin || !membershipUser || !membershipDivision) return;
+    setMembershipSaving(true);
+    setMembershipError(null);
+    try {
+      const existing = membershipUser.organizations?.find((org) => org.id === membershipDivision);
+      const ok = remove
+        ? await removeMemberFromOrganization(membershipDivision, membershipUser.id)
+        : existing
+          ? await updateOrganizationMemberRole(
+              membershipDivision,
+              membershipUser.id,
+              membershipRole,
+            )
+          : await addMemberToOrganization(membershipDivision, membershipUser.id, membershipRole);
+      if (!ok) throw new Error("Could not save division membership. Try again.");
+      await refreshUsers();
+      setMembershipUserId(null);
+      toast.success("Division membership updated");
+    } catch {
+      setMembershipError("Could not save division membership. Try again.");
+    } finally {
+      setMembershipSaving(false);
+    }
+  };
 
   // Open member execution settings page
   const openMemberExecution = async (u: AccountListEntry) => {
@@ -1127,7 +1170,11 @@ export function MembersPage() {
             <div data-settings-item="members-invite">
               <Button
                 size="sm"
-                onClick={() => setShowCreateInvite(true)}
+                onClick={() => {
+                  if (visibleOrganizations.some((org) => org.id === filterDivision))
+                    setInviteOrgId(filterDivision);
+                  setShowCreateInvite(true);
+                }}
                 disabled={pendingAction}
                 aria-label="Invite member"
                 data-settings-control="members-invite:invite"
@@ -1534,7 +1581,7 @@ export function MembersPage() {
                                   )}
                                 </td>
                                 <td className="px-4 py-4 text-right">
-                                  <div className="grid grid-cols-[88px_32px_32px] items-center justify-end gap-1">
+                                  <div className="grid grid-cols-[88px_32px_32px_32px] items-center justify-end gap-1">
                                     <Button
                                       variant="outline"
                                       size="sm"
@@ -1544,6 +1591,35 @@ export function MembersPage() {
                                       <SlidersHorizontalIcon className="size-3.5 text-link" />{" "}
                                       Access
                                     </Button>
+                                    {meIsAdmin ? (
+                                      <Button
+                                        variant="ghost"
+                                        size="icon"
+                                        className="size-8 text-link"
+                                        aria-label={`Manage division membership for ${u.id}`}
+                                        title="Division membership"
+                                        onClick={() => {
+                                          setMembershipUserId(u.id);
+                                          const division =
+                                            u.organizations?.find(
+                                              (org) => org.id === filterDivision,
+                                            ) || u.organizations?.[0];
+                                          setMembershipDivision(
+                                            division?.id || visibleOrganizations[0]?.id || "",
+                                          );
+                                          setMembershipRole(
+                                            division?.role === "supervisor"
+                                              ? "supervisor"
+                                              : "member",
+                                          );
+                                          setMembershipError(null);
+                                        }}
+                                      >
+                                        <Building2Icon className="size-3.5" />
+                                      </Button>
+                                    ) : (
+                                      <span />
+                                    )}
                                     {manageable && (!isSupervisor || !u.is_admin) ? (
                                       <>
                                         <Button
@@ -1603,6 +1679,100 @@ export function MembersPage() {
           in each division; totals count unique accounts.
         </div>
       </section>
+
+      <Dialog
+        open={membershipUserId !== null && !!meIsAdmin}
+        onOpenChange={(open) => {
+          if (!open && !membershipSaving) setMembershipUserId(null);
+        }}
+      >
+        <DialogContent className="h-[min(640px,calc(100vh-4rem))] !flex flex-col !rounded-xl p-0 gap-0 overflow-hidden sm:max-w-lg">
+          <DialogHeader className="shrink-0 border-b border-border p-5">
+            <DialogTitle>Division membership</DialogTitle>
+            <DialogDescription>
+              Manage divisions and division roles for {membershipUserId}. Runner and model access
+              are configured separately.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="min-h-0 flex-1 space-y-5 overflow-y-auto p-5">
+            <div className="ui-field space-y-2">
+              <label htmlFor="membership-division" className="text-sm font-medium">
+                Division
+              </label>
+              <MemberSelect
+                id="membership-division"
+                className="w-full"
+                value={membershipDivision}
+                disabled={membershipSaving}
+                onValueChange={(id) => {
+                  setMembershipDivision(id);
+                  const role = membershipUser?.organizations?.find((org) => org.id === id)?.role;
+                  setMembershipRole(role === "supervisor" ? "supervisor" : "member");
+                }}
+                options={visibleOrganizations.map((org) => ({ value: org.id, label: org.name }))}
+              />
+            </div>
+            <div className="ui-field space-y-2">
+              <label htmlFor="membership-role" className="text-sm font-medium">
+                Division role
+              </label>
+              <MemberSelect
+                id="membership-role"
+                className="w-full"
+                value={membershipRole}
+                disabled={membershipSaving}
+                onValueChange={setMembershipRole}
+                options={[
+                  { value: "member", label: "Member" },
+                  { value: "supervisor", label: "Supervisor" },
+                ]}
+              />
+            </div>
+            <p className="text-xs text-muted-foreground">
+              Global administrator access is separate from a role in a division. Removing membership
+              may remove access to that division’s resources.
+            </p>
+            {membershipError && (
+              <p role="alert" className="text-sm text-destructive">
+                {membershipError}
+              </p>
+            )}
+          </div>
+          <footer className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-border p-4">
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={
+                membershipSaving ||
+                !membershipUser?.organizations?.some((org) => org.id === membershipDivision)
+              }
+              onClick={() => {
+                if (window.confirm(`Remove ${membershipUserId} from this division?`))
+                  void saveMembership(true);
+              }}
+            >
+              Remove membership
+            </Button>
+            <div className="flex gap-2">
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={membershipSaving}
+                onClick={() => setMembershipUserId(null)}
+              >
+                Cancel
+              </Button>
+              <Button
+                size="sm"
+                disabled={membershipSaving || !membershipDivision}
+                onClick={() => void saveMembership()}
+              >
+                Save membership
+              </Button>
+            </div>
+          </footer>
+        </DialogContent>
+      </Dialog>
 
       {/* ═══════════════════════════════════════════════════════════════════════
           MODAL 1: CREATE INVITE DIALOG

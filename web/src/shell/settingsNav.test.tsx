@@ -80,12 +80,12 @@ afterEach(cleanup);
 
 describe("settingsNavGroups", () => {
   it.each([false, true])(
-    "omits Members from division management while preserving admin navigation (%s)",
+    "shows scoped Members for supervisors while preserving admin navigation (%s)",
     (isAdmin) => {
       const groups = settingsNavGroups(true, false, isAdmin, false, false, false, false, true);
       expect(
         groups.find((group) => group.title === "Division Management")?.items.map((item) => item.id),
-      ).toEqual(isAdmin ? undefined : ["divisions"]);
+      ).toEqual(isAdmin ? undefined : ["divisions", "members"]);
       expect(
         groups
           .find((group) => group.title === "Administration")

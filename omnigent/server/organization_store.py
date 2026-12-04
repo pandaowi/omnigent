@@ -254,6 +254,17 @@ class OrganizationStore:
             )
             return True, allowed
 
+    def get_agents_assigned_to_division(self, division_id: str) -> list[str]:
+        with self._agent_session("discover_division_resources") as session:
+            policies = session.scalars(
+                select(SqlAgentDivisionAccess).where(
+                    SqlAgentDivisionAccess.workspace_id == current_workspace_id()
+                )
+            )
+            return sorted(
+                row.agent_id for row in policies if division_id in json.loads(row.division_ids)
+            )
+
     def get_division_agent_ids(self, user_id: str) -> list[str]:
         with self._agent_session("discover_assigned_agents") as session:
             divisions = set(
