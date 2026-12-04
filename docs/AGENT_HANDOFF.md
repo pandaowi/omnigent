@@ -1,8 +1,8 @@
 # Handoff pekerjaan fork Omnigent / IPLabs
 
-Diperbarui **26 November 2026, Asia/Jakarta**. Ini snapshot kerja dan batas otorisasi terakhir, bukan laporan pemeriksaan server secara langsung pada tanggal tersebut. Dokumentasi ini dibuat dari source, Git lokal, catatan QA dan operasi pada 24–25 November. Tidak ada deployment atau tes aplikasi baru ketika menulis dokumen ini.
+Diperbarui **26 November 2026, Asia/Jakarta**. Ini snapshot kerja dan batas otorisasi terakhir, bukan laporan pemeriksaan server secara langsung pada tanggal tersebut. Dokumentasi ini dibuat dari source, Git lokal, catatan QA dan operasi pada 24–25 November. Pembuatan awal dokumen ini tidak menjalankan deployment atau tes aplikasi baru; follow-up pengembangan dan QA setelahnya dicatat pada changelog bagian 19.
 
-**Pembaruan publikasi lokal:** user kemudian meminta commit dokumentasi dan perubahan yang sudah selesai, dengan production tetap ditunda. Commit follow-up memakai judul `fix: finalize agent assistance and document fork handoff`; gunakan `git log -1` dan `git status --short` untuk memastikan hasil dan hash aktual. Cakupannya perubahan assignment user, recovery/rendering mention beserta tes dan dokumentasi. `pnpm-lock.yaml` serta `paseo.json` sengaja dikecualikan. Ini bukan otorisasi push atau deployment.
+**Pembaruan publikasi lokal:** user kemudian meminta commit dokumentasi dan perubahan yang sudah selesai, dengan production tetap ditunda. Commit follow-up `c6d95d8a81` memakai judul `fix: finalize agent assistance and document fork handoff`; gunakan `git log -1` dan `git status --short` untuk memastikan hasil dan hash aktual. Cakupannya perubahan assignment user, recovery/rendering mention beserta tes dan dokumentasi. `pnpm-lock.yaml` serta `paseo.json` sengaja dikecualikan. Ini bukan otorisasi push atau deployment.
 
 ## 1. Baca terlebih dahulu
 
@@ -41,6 +41,10 @@ Jangan reset atau clean working tree. `pnpm-lock.yaml` memiliki diff yang sengaj
 
 `paseo.json` dan file baru yang muncul setelah sesi pengembangan juga harus dipertahankan. Jangan otomatis memasukkannya ke commit, menganggapnya hasil pekerjaan ini, atau mencetak isinya tanpa kebutuhan.
 
+**Follow-up setelah commit tersebut:** perbaikan menu Members supervisor dan mention agent pada chat baru dicatat pada changelog bagian 19. UI sudah disinkronkan ke development dengan backup; health 200 dan hash script cocok dengan build lokal. Sebanyak 134 tes terfokus, typecheck, lint dan build lulus. Perubahan ini terpisah dari commit di atas; periksa diff untuk status commit aktual.
+
+**Pemisahan administrasi berikutnya (bagian 20):** resource divisi dan jumlah anggota ada di Divisions/My Division; pengelolaan pengguna, membership/role dan akses individual dipusatkan di Members. Tautan dari detail divisi memakai filter URL. Hak membership tetap admin-only mengikuti backend sebelumnya. Source server dan UI development telah disinkronkan dengan backup; health 200, build/script cocok, 26 tes UI serta 6 tes API/RBAC lulus dan pemeriksaan tipe bersih. Runner tidak dipatch.
+
 ## 3. Production tertunda dan blocker push
 
 User memilih **“Tunda production; pertahankan fix di development dahulu.”** Permintaan deployment sebelumnya sudah digantikan oleh keputusan tersebut. Lanjutkan production hanya jika user kembali memintanya; tidak perlu menciptakan approval tambahan setelah ada instruksi baru yang jelas.
@@ -61,7 +65,7 @@ Log sementara penolakan push tersedia ketika sesi ini berjalan pada `/tmp/omnige
 | Assignment divisi | Admin menyiapkan agent/team, anggota divisi dapat memakai dengan konfigurasi read-only — bagian 8 |
 | Members dan execution settings | Tema, Select, alignment Access, status Runner dan form akses — bagian 9 |
 | Runners | Directory dan assignment management mengikuti desain administrasi — bagian 10 |
-| Divisions / navigation | Tampilan dirapikan; menu duplikat dan submenu Members supervisor dihilangkan — bagian 11 |
+| Divisions / navigation | Tampilan dirapikan dan menu divisi duplikat dihilangkan — bagian 11; Members supervisor dikembalikan dengan scope divisi pada bagian 19 |
 | Mention dalam chat berjalan | Popup individual agents, child dispatch, completion inbox dan retry safety — bagian 12 |
 | Grouping Members | Admin melihat semua dengan grup; supervisor hanya divisi kelolaan; role per membership; total akun unik — bagian 13 |
 | Release hardening / ikon | Aksen tema di administrasi dan Agents & Teams; UUID aman di HTTP; gate fixes — bagian 14 |
@@ -129,6 +133,45 @@ pnpm build
 
 Gunakan pnpm dari manifest dan environment Python yang sesuai repository. Build dibutuhkan untuk artefak UI yang disinkronkan; jangan menjadikan semua checks ini prasyarat setiap styling tweak.
 
+### Verifikasi langsung squad setelah perbaikan administrasi
+
+Pada 26 November dilakukan uji nyata Land of Dawn dari akun `appdev`, yang terkonfirmasi sebagai **Supervisor App Dev, bukan Global Admin**. Ini adalah akun yang sesi loginnya disediakan user untuk pengujian. Jangan menyebutnya pengujian akun dengan role Member biasa.
+
+- Squad dipilih dari New Chat, lalu lead diminta secara eksplisit mendelegasikan tugas diagnostik terpisah kepada Kagura, Johnson, Lolita dan Sun.
+- Kelima agent hanya diminta memeriksa direktori kerja/pengguna sistem; setiap child menghasilkan marker uniknya. Tidak diminta menulis file aplikasi, membaca credential, mengubah izin atau melakukan deployment.
+- UI menampilkan empat child nyata berstatus Done, completion notice dan dua pembacaan inbox pada lead, lalu rangkuman akhir dengan empat marker dan `ALL_FOUR_RETURNED`.
+- Seluruh hasil melaporkan user sistem `coder` dan workspace App Dev milik akun tersebut; lead juga memeriksa konteks shellnya sendiri.
+- Lead melaporkan kesalahan pemanggilan batch awal `TypeError: tools.exec_command is not a function`, kemudian pulih dengan pemanggilan langsung. Catat sebagai kesalahan tool invocation yang pulih, bukan kegagalan akhir atau bukti bahwa tidak pernah ada error.
+- Hasil ini membuktikan jalur delegasi eksplisit dan pengembalian hasil untuk squad yang diuji. Ini belum membuktikan scheduler otomatis untuk semua permintaan, seluruh role akun, pekerjaan development kompleks, atau semua kombinasi model/harness.
+
+Production tetap ditunda. Tidak ada perubahan source, konfigurasi akses, deployment, commit atau push dalam sesi uji langsung ini. Catatan QA pada bagian sebelumnya tetap historis; run baru ini melengkapi, bukan mengulang seluruh suite tersebut.
+
+### Follow-up kompatibilitas tool Codex SDK
+
+Perbaikan berikutnya berada pada `inner/codex_executor.py` dan komposer framework `runtime/prompt.py`. App-server dengan bridge tool dimulai dengan kedua gate `features.code_mode=false` dan `features.code_mode_host=false`; gate startup tidak cukup ditaruh di `thread/start`. Model diberi arahan framework khusus harness Codex SDK untuk memakai `exec_command` dan `sys_session_send` sebagai pemanggilan langsung. Instruksi ini dikomposisi setelah teks pengguna, tidak ditambahkan ke AgentSpec portabel atau diduplikasi pada adapter. Native Codex dan harness lain tidak menerima arahan ini.
+
+Tes adapter terfokus lulus 25 skenario dan 2 subtests; komposisi prompt lulus 36 skenario; Pyrefly nol error dan Ruff lulus. Patch dipasang dengan hash/context check, backup dan compile/import check pada server development serta instalasi Runner development yang lebih lama, lalu dimuat ulang setelah sesi idle. Jangan menimpa seluruh modul Runner lama dengan versi source lokal.
+
+Run percobaan dicatat dengan jujur: flag per-thread tidak efektif; flag startup legacy saja masih gagal pada giliran lanjutan; kedua flag tanpa arahan prompt masih menghasilkan percobaan Code Mode yang ditolak dan kemudian pulih. Run final setelah arahan prompt (`LOD-20261126-05`) menyelesaikan empat child dan lead tanpa intervensi; kelimanya idle, empat marker native terverifikasi dan hasil kembali sebagai `ALL_FOUR_RETURNED`. Lima rollout tidak memiliki pemanggilan Code Mode atau error helper. Tidak ada child duplikat. Lead masih menunggu melalui empat sleep dan dua pemeriksaan child sebelum membaca inbox terakhir, sehingga efisiensi penantian tetap pekerjaan terpisah. Akun uji tetap Supervisor non-admin, bukan role Member biasa.
+
+Container Runner development berada pada host fisik yang sama dengan production. Reload pada container development bukan deployment aplikasi production; aplikasi production tetap ditunda. Follow-up ini belum dicommit atau dipush.
+
+### Follow-up layout chat ringkas
+
+Tipografi transcript, label tool dan status agent diperkecil secara proporsional pada tema yang ada. Notice sub-agent rata kiri, bingkai/jarak lebih ringan dan panel mention responsif lebih padat. Ini perubahan styling; log Started/Completed serta tool trace belum digabung/dideduplikasi. Build UI lulus 4.04 detik dan artefak disinkronkan ke development dengan backup. Tidak menjalankan browser, tes atau typecheck tambahan; production tetap ditunda. Untuk QA manusia, refresh chat yang memiliki beberapa child dan periksa label panjang, status serta detail yang dibuka pada mobile/desktop.
+
+### Follow-up Read inbox
+
+Tool Read inbox sekarang memakai tab Results yang memisahkan completion per tugas dan merender Markdown dengan HTML literal. Raw tetap menyimpan data asli pada jalur tool yang sama. Parser mempertahankan format tak dikenal dan membedakan gagal/dibatalkan/tanpa output; tidak mengubah protokol backend atau lifecycle. Tes terfokus 18 passed, typecheck/lint lulus dan build 4.51 detik; UI development disinkronkan dengan backup. Run awal ToolCard memiliki 5 kegagalan di luar inbox terkait ekspektasi styling/tema, dicatat pada changelog bagian 24. Production tetap ditunda. Uji manusia: refresh chat lama, buka Read inbox → Results untuk memeriksa tabel/daftar dan hasil per tugas, lalu Raw untuk memeriksa payload semula.
+
+### Follow-up lima tes ToolCard
+
+Lima kegagalan ToolCard pada run inbox sudah ditangani. Label aksi/path dan angka diff memiliki pemisah whitespace nyata; ekspektasi skala teks/warna disesuaikan dengan desain yang berlaku. Tes terminal memakai provider tema eksplisit dan mencakup kedua skema app, pin terminal serta kembali ke auto. Seluruh tiga file terkait lulus **95 tes**, tanpa skip; build 4.30 detik. Typecheck dan lint terfokus lulus; UI disinkronkan ke development dengan backup/restart saat idle. Catatan kegagalan pada bagian inbox tetap historis; lihat changelog bagian 25 untuk status terbaru. Production tetap ditunda.
+
+### Diagnosis foto pada AGY production
+
+Inspeksi baca-saja mengonfirmasi Runner production sesi yang dilaporkan masih memakai matcher paste per baris. Header/path attachment yang membungkus tampak di input, namun gagal verifikasi draft dan submit dibatalkan. Source lokal sudah memiliki matching lintas baris; tes regresi foto baru dan skenario terkait lulus 13 tes. Bridge AGY pada instalasi Runner development juga belum memiliki helper terbaru tersebut. Jangan menyatakan fix AGY sudah tersinkron hanya karena Codex atau UI sudah disinkron. Tidak mengubah server/sesi atau melakukan deployment untuk diagnosis ini; production tetap ditunda. Pengiriman bridge dan uji upload/model nyata masih terpisah dari hasil unit test ini.
+
 ## 8. Langkah uji manusia dan pekerjaan berikutnya
 
 1. Hard refresh development; di popup mention, pastikan copy identik muncul satu kali, team/wrapper tidak ikut, dan konteks sumber/harness/model terlihat.
@@ -138,6 +181,6 @@ Gunakan pnpm dari manifest dan environment Python yang sesuai repository. Build 
 5. Uji assignment dengan akun admin dan penerima: granted user dapat memilih/mention agent; user tanpa grant tidak dapat; konfigurasi tetap read-only; revocation berlaku tanpa menghapus grant divisi lain.
 6. Bandingkan directory admin dan supervisor; tutup/buka grup Members dan periksa total akun unik serta metadata divisi.
 
-Prioritas lanjutan adalah validasi model nyata untuk handoff/wake, pengamatan status progres setelah reconnect, dan perencanaan upgrade Runner yang konsisten. Scheduler otomatis setara Multica, publikasi Git, serta production rollout adalah pekerjaan terpisah yang belum selesai/diotorisasi ulang.
+Jalur model nyata untuk delegasi squad eksplisit sudah diuji seperti catatan di atas. Prioritas lanjutan adalah evaluasi mention/handoff setelah reconnect, cakupan akun Member biasa, dan perencanaan upgrade Runner yang konsisten. Scheduler otomatis setara Multica, publikasi Git, serta production rollout adalah pekerjaan terpisah yang belum selesai/diotorisasi ulang.
 
 Jangan melanjutkan aplikasi maritim atau landing page yang kebetulan terlihat dalam chat pengujian tanpa permintaan user. Itu konteks tugas pengguna di dalam produk, bukan scope pengembangan platform ini.

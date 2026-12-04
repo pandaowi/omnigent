@@ -643,3 +643,116 @@ Versi source tetap `v0.23.0-iplabs.1`; perubahan ini hanya dokumentasi.
 - Memeriksa Git lokal dan rujukan file/dokumen; hasil QA aplikasi tetap merujuk run sebelumnya, bukan tes ulang pada tanggal dokumentasi ini.
 - Tidak ada perubahan aplikasi, build, browser verification, deployment, commit atau push dalam pekerjaan dokumentasi ini.
 - Salinan changelog di direktori induk diperbarui bersama dokumen ini.
+
+
+## 19. Supervisor Members dan mention pada chat baru (26 November 2026)
+
+Versi source tetap `v0.23.0-iplabs.1`; perbaikan tambahan pada lapisan fork.
+
+### Perubahan dan perbaikan
+
+- Mengembalikan menu Members pada Division Management untuk supervisor. Admin tetap memakai navigasi Administration; member biasa tidak mendapatkan menu pengelolaan. Pengaman halaman dan backend tetap membatasi supervisor ke divisi kelolaannya.
+- Halaman New Chat memakai katalog, popup loading/error, filter individual agents dan pemilihan tag yang sama dengan chat berjalan. Team dan native wrappers tetap dikecualikan; memilih tag belum mengeksekusi agent.
+- Pengiriman pertama menunggu parent memiliki ID server, lalu resolve tag registered agent menjadi child session sebelum mengirim pesan parent. Initial input pada managed create ditunda ke jalur send untuk pesan yang memerlukan dispatch tersebut, sehingga ID placeholder tidak dikirim ke model.
+- Dispatch sebagian memakai cache berdasarkan stable message ID agar retry tidak membuat child baru. Penolakan create tidak meneruskan pesan parent dan draft dapat diperbaiki/dikirim ulang; marker literal tanpa hint tetap merupakan teks pengguna.
+- Memperbarui inventaris fitur dan handoff agar penghapusan menu Members sebelumnya tidak disalahartikan sebagai perilaku terbaru.
+
+### QA
+
+- Settings navigation dan agent-mention helper: **67 passed**.
+- New Chat mention scenarios: **13 passed**, termasuk pemilihan registered agent sebelum session tersedia.
+- Store first-send ordering dan navigate-first scenarios: **54 passed**, termasuk parent baru/existing serta penolakan child create. Angka ini tidak menjumlahkan run tes yang diulang selama diagnosis.
+- Focused Oxlint: lulus; UI build: lulus, 4.64 detik.
+- Frontend `tsc -b`: lulus, nol error. Tidak menjalankan browser atau task model nyata.
+- UI development disinkronkan dengan backup lalu container dimuat ulang; health 200 dan hash script yang disajikan cocok dengan build lokal. Production tetap ditunda; tidak ada commit atau push untuk follow-up ini.
+
+
+## 20. Memisahkan resource divisi dan pengelolaan pengguna (26 November 2026)
+
+Versi source tetap `v0.23.0-iplabs.1`; perubahan tambahan pada lapisan administrasi fork.
+
+### Perubahan
+
+- Divisions/My Division menampilkan ringkasan divisi, jumlah anggota, supervisor, Runner/model, serta agent/team yang diassign ke divisi. Form tambah/hapus anggota dan promosi role dikeluarkan dari halaman ini.
+- Tombol Manage members membuka Members dengan `?division=<id>`. Filter mengikuti URL, dan undangan dari filter divisi memakai divisi tersebut sebagai pilihan awal.
+- Members menjadi tempat terpusat untuk membership dan role divisi, undangan akun, serta akses Runner/model individual. Kontrol membership tambah/ubah/hapus tetap admin-only mengikuti API yang sudah ada; supervisor tidak mendapat hak promosi atau assignment baru.
+- Endpoint resource divisi tambahan menggunakan policy grant yang sudah ada; hanya admin atau supervisor divisi yang bersangkutan dapat membacanya. Grant langsung user tidak dianggap sebagai grant divisi, dan pencabutan langsung tercermin pada hasil.
+- Alokasi Runner/model divisi tetap di Divisions; pengaturan akses individual tetap di Members. Layout dan ikon memakai komponen/token tema Omnigent.
+
+### QA dan status
+
+- Divisions dan Members component scenarios: **26 passed**, mencakup tautan/filter divisi, pemindahan form, tambah/ubah/hapus membership, dan pembatasan supervisor.
+- Focused assignment API dan supervisor/workspace RBAC: **6 passed**, termasuk anonymous/member/other-division denial, admin access, missing division dan revocation.
+- Frontend `tsc -b` dan backend Pyrefly: nol error; Ruff dan focused frontend Oxlint lulus. UI build lulus, 4.04 detik.
+- Source server dan UI development disinkronkan setelah backup, pengecekan hash source sebelum penimpaan, compile/import check dan restart. Health 200 dan hash script yang disajikan cocok dengan build lokal; Runner tidak dipatch dalam perubahan ini.
+- Tidak ada browser verification atau task model nyata. Production tetap ditunda; follow-up belum dicommit atau dipush.
+
+
+## 21. Verifikasi langsung delegasi squad (26 November 2026)
+
+Tidak ada perubahan versi atau source aplikasi; ini hasil QA langsung di development.
+
+- User menyediakan sesi login akun supervisor divisi non-admin. Tim Land of Dawn dipilih dari New Chat, lalu lead diminta menjalankan empat anggota melalui agent tools squad.
+- Kagura, Johnson, Lolita dan Sun masing-masing menyelesaikan child nyata dan mengembalikan marker berbeda, direktori kerja terisolasi serta user sistem non-root. UI menampilkan keempat child Done dan lead merangkum seluruh hasil dengan `ALL_FOUR_RETURNED` setelah menerima completion dan membaca inbox.
+- Satu pemanggilan batch awal gagal dengan `TypeError: tools.exec_command is not a function`; lead pulih melalui pemanggilan langsung. Hasil akhir lulus untuk alur delegasi eksplisit yang diuji, dengan catatan pemulihan tersebut.
+- Batas pengujian: akun yang dipakai berstatus Supervisor, bukan role Member biasa; tugas hanya pemeriksaan shell singkat. Ini tidak membuktikan scheduler otomatis setara Multica atau seluruh variasi mention, reconnect dan model/harness.
+- Tidak mengubah akses, source atau konfigurasi agent, dan tidak menjalankan deployment, commit maupun push. Production tetap ditunda.
+
+
+## 22. Codex SDK direct tool compatibility (26 November 2026)
+
+Versi source tetap `v0.23.0-iplabs.1`; perbaikan adapter, tanpa perubahan bundle atau izin squad.
+
+### Perbaikan
+
+- Adapter Codex menambahkan `-c features.code_mode=false` dan `-c features.code_mode_host=false` saat proses app-server dimulai jika sesi memakai bridge tool Omnigent. Ini menutup jalur JavaScript Code Mode yang tidak menyediakan helper native `tools.exec_command`.
+- Prompt framework di `runtime/prompt.py` memberi arahan pemanggilan langsung khusus harness Codex SDK, setelah instruksi pengguna. Native Codex dan harness lain tidak menerima arahan ini; adapter hanya mengirim prompt yang sudah dikomposisi.
+- Shell native, tool dinamis dan negosiasi namespace untuk hasil image tetap dipertahankan. Sesi tanpa bridge tidak mendapat flag tambahan, dan konfigurasi global/bundle tidak diubah.
+- Memperluas skenario negosiasi tool yang sudah ada dengan bridge/non-bridge dan assertion argv startup; skenario MCP fallback/relaunch serta native shell tetap dipakai.
+
+### QA dan delivery
+
+- Regresi adapter terfokus: **25 passed, 2 subtests passed**. Komposisi prompt: **36 passed**, termasuk gate Codex SDK versus native/harness lain dan urutan framework setelah instruksi pengguna. Pemeriksaan tipe backend nol error dan Ruff lulus.
+- Patch kecil dipasang dengan hash/context check dan backup pada server development serta instalasi Runner development yang lebih lama. Tidak menimpa seluruh adapter Runner dengan source versi baru. Compile/import check lulus; proses Runner dimuat ulang melalui supervisor yang sudah ada setelah seluruh sesi yang tercatat idle.
+- Percobaan `thread/start` tidak efektif; startup legacy flag saja masih gagal pada giliran lanjutan karena `code_mode_host` aktif. Kedua flag startup kemudian menolak Code Mode, tetapi run keempat masih mencoba batch dan menerima `code-mode host is disabled` sebelum pulih. Arahan tool framework ditambahkan agar model memakai interface yang tersedia; percobaan tersebut tidak dianggap run bersih.
+- Run final `LOD-20261126-05`: lead dan empat child selesai/idle, UI menampilkan empat Done dan rangkuman `ALL_FOUR_RETURNED`. Output shell native kelima agent berstatus keluar 0; empat marker berbeda, workspace yang diwariskan dan user non-root terverifikasi pada rollout, bukan hanya narasi model.
+- Lima rollout run final tidak mengandung pemanggilan Code Mode `exec`, `TypeError`, helper yang bukan fungsi, atau penolakan host Code Mode. Lead memakai empat pemanggilan `sys_session_send` langsung dan mengumpulkan empat hasil melalui inbox. Tidak ada intervensi, follow-up tambahan atau child duplikat dalam run final.
+- Batas hasil: akun uji adalah Supervisor App Dev non-admin, bukan role Member biasa. Lead sempat memakai empat pemanggilan sleep dan dua pemeriksaan child sebelum pembacaan inbox terakhir; ada jeda pengumpulan hasil. Perbaikan ini tidak mengklaim scheduler otomatis atau penantian event sudah optimal. Production tetap ditunda.
+- Kedua flag startup teramati pada proses Runner development; server sehat HTTP 200 setelah sync/reload dan setelah seluruh sesi uji idle.
+- Tidak ada perubahan UI sehingga tidak menjalankan ulang build frontend. Production tetap ditunda; tidak ada commit atau push untuk follow-up ini.
+
+
+## 23. Tipografi dan layout aktivitas chat lebih ringkas (26 November 2026)
+
+- Ukuran teks jawaban di transcript satu tingkat di bawah ukuran UI, minimum 12px, dengan line-height 1.6 dan heading lebih proporsional; preferensi Appearance tetap dipertahankan.
+- Penanda aktivitas sub-agent rata kiri tanpa hairline atau kartu terpusat. Judul tool memakai sans untuk label, monospace untuk perintah; bingkai, bobot teks dan jarak diperhalus. Label/status aktivitas memakai skala sekunder tersendiri.
+- Kartu bantuan mention berada dalam satu panel dengan pemisah baris; pada layar sempit status berada di bawah identitas/tugas agar tidak menekan teks. Ini perapihan presentasi, bukan deduplikasi event atau scheduler baru; notice dan log tool tetap tersedia.
+- Build UI lulus 4.04 detik untuk artefak development. Tidak menjalankan tes, typecheck atau browser tambahan untuk perubahan styling ini. UI disinkronkan ke development dengan backup; production tetap ditunda. Tidak ada commit/push.
+
+
+## 24. Read inbox dengan hasil Markdown per agent (26 November 2026)
+
+- Menambahkan body `Results` untuk tool `sys_read_inbox`, termasuk nama MCP platform, melalui registry tool yang sudah ada. Payload model, backend dan lifecycle tidak diubah; tab Raw tetap memakai jalur data asli yang sama.
+- Wrapper completion lama dipisahkan menjadi panel berjudul tugas dengan status Completed/Failed/Cancelled; ID internal tidak menjadi judul. Isi memakai renderer Markdown chat dengan HTML literal, sehingga tabel, daftar dan kode terbaca tanpa menjalankan markup mentah. Format tidak dikenal dan JSON terstruktur tetap tersedia melalui fallback, error tool tetap terlihat.
+- Parser menangani hasil banyak agent, cancellation dengan output parsial, completion tanpa output, bracket/link dalam Markdown dan perbaikan terbatas untuk narasi lama yang menempel ke header tabel; fenced code dipertahankan.
+- Tes parser, registry dan integrasi ToolCard inbox: **18 passed**, 75 skenario lain tidak dipilih pada run terfokus. Frontend `tsc -b` dan lint terfokus lulus; build lulus 4.51 detik.
+- Run awal seluruh file ToolCard bersama parser/registry: **87 passed, 5 failed**. Lima kegagalan berada di luar skenario inbox: ekspektasi class tipografi, whitespace/jumlah baris edit/write dan warna/tema terminal. Tidak mengubah ekspektasi atau implementasi unrelated untuk membuat run hijau.
+- Artefak UI disinkronkan ke development dengan backup dan restart setelah sesi idle. Tidak menjalankan browser atau model nyata; production tetap ditunda. Tidak ada commit/push.
+
+
+## 25. Memperbaiki lima kegagalan tes ToolCard (26 November 2026)
+
+- Ekspektasi ukuran aktivitas dan warna diff pada header mengikuti desain ringkas saat ini. Warna panel diff tetap diperiksa terpisah; tidak menghapus assertion perilaku.
+- Memperbaiki whitespace pada label aksi/path serta pemisah angka penambahan/penghapusan, sehingga teks DOM dan pembacaan aksesibel tidak menempel meskipun jarak visual memakai CSS.
+- Tes terminal menggunakan provider tema eksplisit, tanpa mengasumsikan default terang. Mencakup app light/dark, terminal auto, pin ke skema berlawanan, warna seleksi dan perubahan kembali ke auto secara live. Reset preferensi dibungkus act agar tidak menimbulkan warning update di luar React.
+- Seluruh file ToolCard, registry dan parser inbox: **95 passed**, tidak ada kegagalan atau skip. Build UI lulus 4.30 detik. Hasil ini menggantikan status lima kegagalan pada bagian 24 tanpa mengubah catatan run historis.
+- Frontend `tsc -b` dan lint terfokus lulus. UI disinkronkan ke development dengan backup lalu container dimuat ulang setelah memastikan tidak ada sesi aktif/menunggu. Production tetap ditunda; tidak ada commit atau push.
+
+
+## 26. Diagnosis upload foto pada AGY production (26 November 2026)
+
+- Pemeriksaan baca-saja mengaitkan error delivery dengan Runner sesi production yang dilaporkan. Bridge terpasang masih memakai pencocokan needle pada satu baris; payload attachment yang membungkus ke beberapa baris terlihat di composer tetapi tidak dianggap berhasil dipaste, sehingga Enter tidak dikirim.
+- Reproduksi sintetis dengan header Attached dan path foto yang membungkus menghasilkan false pada matcher Runner production lama. Source lokal sudah memiliki matching lintas baris; menambahkan skenario regresi foto pada fixture composer yang sudah ada, termasuk penolakan composer kosong dan baseline yang tidak berubah.
+- Tes terfokus bridge: **13 passed**, 142 deselected; Ruff lulus. Ini tes pencocokan/pengaman paste, bukan upload/model vision nyata atau pembuktian bahwa model memproses gambar.
+- Pemeriksaan Runner development menunjukkan helper pencocokan lintas baris dan multi-needle juga belum terpasang di instalasi AGY tersebut. Status pengiriman fix Codex/UI sebelumnya tidak berarti bridge AGY ikut diperbarui.
+- Tidak mengubah source/config/data pada server production maupun development, tidak me-restart sesi/Runner dan tidak mengirim ulang permintaan pengguna. Production tetap ditunda. Perbaikan source yang sudah ada perlu pengiriman bridge terarah sebelum dinyatakan tersedia pada server.

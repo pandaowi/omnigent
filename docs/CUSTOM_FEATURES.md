@@ -36,13 +36,13 @@ git status --short
 | Enterprise RBAC | Global Admin, Supervisor, Member; batas divisi dan workspace tetap diperiksa di backend | Filter frontend bukan satu-satunya pengaman |
 | Assignment divisi | Admin pemilik agent/squad memberi hak pakai ke anggota divisi terpilih | Tidak memindahkan ownership dan tidak membuka konfigurasi |
 | Assignment user | Admin pemilik agent/squad memberi hak pakai langsung ke user tertentu tanpa membership divisi | Grant user dan divisi bersifat OR; keduanya bisa dicabut secara terpisah |
-| Members | Group Global Admins, lalu divisi dan subgrup Supervisor/Member; grup dapat dilipat; akun multi-divisi tampil sesuai role lokalnya | Total akun unik; supervisor hanya melihat cakupan divisi yang dikelola, termasuk metadata membership |
+| Members | Directory terpusat, undangan, membership/role divisi dan akses eksekusi individual; grouping Global Admins lalu divisi dan subgrup role | Admin mengubah membership/role; supervisor tetap pada undangan dan akses dalam scope divisi tanpa memperluas izin backend |
 | Execution settings | Form Runner/harness/model/default yang mengikuti tema, Select aplikasi, alignment dan footer yang rapi | Tetap tunduk pada izin divisi, Runner, model, dan workspace |
 | Runners | Tabel administrasi, status online/offline, akses divisi/user dan pengaturan model | Gunakan istilah Runner dalam UI |
-| Divisions | Tampilan konsisten dengan Members/Runners; navigasi ganda dihilangkan | Supervisor mendapat My Division; submenu Members pada Division Management dihilangkan |
+| Divisions / My Division | Ringkasan divisi, jumlah anggota, supervisor, Runner/model dan agent/team yang diassign; tautan Manage members membawa filter divisi ke Members | Form dan roster pengelolaan anggota dipusatkan di Members; alokasi resource divisi tetap di Divisions |
 | Agents & Teams | Agents dan Teams dipisahkan; area server/assigned agents tersendiri | Assignment langsung ke user juga termasuk assigned agents |
 | Aksen ikon | Emas untuk team/admin/supervisor, biru untuk divisi/Runner/access, hijau untuk member/agent sesuai konteks | Gunakan token tema; avatar karakter tidak diganti |
-| Mention agent pada chat berjalan | Pilih single agent dari popup `@`, kirim tugas, buat child session, hasil kembali ke parent inbox | Bukan pilihan team; teks `@nama` yang tidak dipilih sebagai tag bukan dispatch terstruktur |
+| Mention agent pada chat baru/berjalan | Pilih single agent dari popup `@`, kirim tugas, buat child session, hasil kembali ke parent inbox | Bukan pilihan team; teks `@nama` yang tidak dipilih sebagai tag bukan dispatch terstruktur |
 | Tampilan delegasi | Mention pill dan kartu tugas dengan status child serta tautan ke panel agent | Metadata teknis tetap dikirim ke model, tetapi tidak ditampilkan sebagai isi pesan pengguna |
 | Deduplikasi popup | Salinan dengan nama dan digest bundle identik ditampilkan satu kali, mengutamakan hasil katalog milik user | Tidak menghapus baris agent; bundle berbeda tetap menjadi pilihan berbeda |
 | Recovery mention | Identitas dispatch unik, stable message ID untuk retry, pemulihan Runner parent sebelum create child | Pengiriman yang tidak pasti tidak boleh otomatis diulang menjadi child baru |
@@ -76,6 +76,8 @@ Konfigurasi contoh yang disiapkan dalam sesi ini adalah **Land of Dawn — App D
 
 Penyimpanan assignment ada pada `SqlAgentDivisionAccess` / tabel `agent_division_access` dan `SqlAgentUserAccess` / tabel `agent_user_access` di `organization_store.py`. Baris policy kosong tetap bermakna pencabutan eksplisit; jangan menggantinya dengan “tidak ada policy” yang bisa mengaktifkan fallback akses lama.
 
+Endpoint resource divisi `GET /v1/agents/assigned-to-division/{division_id}` tersedia untuk global admin atau supervisor divisi tersebut. Hasil hanya berasal dari grant divisi, bukan grant langsung user atau keanggotaan di divisi lain. Endpoint tidak mengubah izin pakai atau edit agent.
+
 API yang dipakai UI:
 
 ```text
@@ -90,7 +92,7 @@ PUT /v1/agents/{agent_id}/users       { user_ids: [...] }
 ## 5. Alur mention dan progres
 
 1. `useAgentMentions.ts` / `agentMentions.ts` membaca katalog milik user dan server/assigned agents dengan pagination. Deduplikasi ID tetap berlaku; deduplikasi salinan memakai nama + `bundle_digest`.
-2. User memilih entry popup, lalu mengirim pesan. Pemilihan saja belum menjalankan agent.
+2. User memilih entry popup, lalu mengirim pesan. Pemilihan saja belum menjalankan agent. Pada chat baru, katalog juga tersedia sebelum session dibuat; initial input yang mengandung tag agent ditunda ke jalur send setelah parent memiliki ID server.
 3. Untuk parent yang terikat host, backend memeriksa edit access dan menjalankan helper recovery Runner yang sudah ada sebelum menyimpan child.
 4. Frontend membuat registered-agent child. Judul internal membawa stable dispatch ID agar dua tugas untuk agent yang sama tidak bertabrakan pada unique constraint parent/title.
 5. Label `omnigent.agent_mention`, `omnigent.agent_mention_name`, dan avatar opsional menjaga identitas. Child diberi tugas dengan stable event ID.
@@ -102,7 +104,8 @@ Lokasi tambahan khusus fitur ini:
 
 - `omnigent/server/agent_mentions.py`: validasi individual-agent invitation.
 - `web/src/lib/agentMentions.ts`: katalog, dispatch, cache retry dan stable IDs.
-- `web/src/hooks/useAgentMentions.ts`: pilihan popup.
+- `web/src/hooks/useAgentMentions.ts`: pilihan popup pada chat baru maupun berjalan.
+- `web/src/shell/NewChatDialog.tsx`, `web/src/store/chatStore.ts`: create parent lalu resolve tag agent pada pengiriman pertama; partial dispatch memakai retry ID yang sama.
 - `web/src/components/chat/AgentAssistanceSummary.tsx`: kartu progres menggunakan cache dan classifier status yang sudah ada.
 
 Titik integrasi pada fondasi upstream:
@@ -114,11 +117,15 @@ Titik integrasi pada fondasi upstream:
 
 Jangan mengubah unique constraint untuk menyelesaikan benturan judul; jangan menghapus child lama agar retry terlihat berhasil; jangan menyembunyikan kegagalan aktual dengan status Working palsu.
 
+Renderer inbox kustom berada di `InboxResultsBody.tsx` dan parser `inboxResults.ts`, dengan satu registrasi di `toolViews.ts`. Hasil wrapper lama ditampilkan per tugas memakai Markdown aman; Raw, fallback tidak dikenal dan error tetap tersedia. Ini lapisan presentasi frontend, tanpa mengubah protokol hasil/inbox upstream.
+
 ## 6. Administrasi dan lapisan kustom terdahulu
 
 Perubahan presentasi utama berada di `MembersPage.tsx`, `RunnersManagementPage.tsx`, `DivisionsPage.tsx`, `settingsNav.tsx`, serta halaman settings agent. Navigation membedakan administrasi global dan cakupan supervisor. Role dan Division tetap dalam satu kolom; hierarki grup dan alignment membantu pembacaan.
 
 Lapisan terdahulu yang tetap dilindungi ada dalam [AGENTS.md](../AGENTS.md): native harness compatibility dan live model probing, tiga tingkat RBAC/path jailing, Tasks Kanban, branding desktop/web, Coder non-root dan fallback sandbox. Detail infrastruktur lama ada di [ARCHITECTURE_AND_SETUP.md](ARCHITECTURE_AND_SETUP.md) dan [CODER_RUNNER_SETUP.md](CODER_RUNNER_SETUP.md). Jangan menganggap semua item roadmap dalam dokumen lama telah selesai.
+
+Perbaikan kompatibilitas adapter berikutnya menonaktifkan Code Mode pada startup app-server Codex SDK yang memakai bridge tool Omnigent, agar model memanggil shell dan tool dinamis secara langsung tanpa helper JavaScript yang tidak tersedia. Kedua gate `code_mode` dan `code_mode_host` harus dinonaktifkan pada startup; override `thread/start` saja tidak efektif. Arahan pemanggilan langsung ditambahkan oleh komposer prompt framework khusus Codex SDK; adapter hanya mentranspor hasilnya. Sesi tanpa bridge tidak mendapat flag tambahan; bundle squad dan hak akses tidak diubah.
 
 Perbaikan release gate yang sudah masuk commit lokal juga mencakup transport request Runner yang terautentikasi, fallback model native dengan ownership/provenance di `omnigent/models/model_fallbacks.py`, reissue cookie saat admin reset password sendiri, serta koreksi field owner/workspace dan probe OpenCode. Daftar rinci ada pada bagian 14 changelog.
 
@@ -126,7 +133,7 @@ Perbaikan release gate yang sudah masuk commit lokal juga mencakup transport req
 
 Squad builder, sub-agent nyata, explicit mention di tengah chat, completion inbox, dan progres UI sudah diimplementasikan. **Belum ada jaminan scheduler otomatis yang membagi setiap tugas ke seluruh anggota squad tanpa keputusan lead atau mention user.** Jangan menulis bahwa engine identik dengan Multica atau setiap member pasti aktif hanya karena squad dipilih.
 
-Batas verifikasi juga harus dipertahankan: hasil tes komponen/API bukan bukti semua perilaku model nyata sempurna. Polling inbox berulang pernah terlihat dalam chat nyata; instruksi dan respons empty inbox diperbaiki, tetapi evaluasi model setelah perbaikan terakhir belum dijalankan dalam sesi ini. Riwayat warning yang sudah tersimpan bukan bukti bahwa kode terbaru kembali gagal.
+Batas verifikasi juga harus dipertahankan: hasil tes komponen/API bukan bukti semua perilaku model nyata sempurna. Polling inbox berulang pernah terlihat dalam chat nyata; instruksi dan respons empty inbox diperbaiki. Uji nyata berikutnya berhasil menjalankan empat anggota squad dan mengembalikan hasil ke lead melalui dua pembacaan inbox; pengujian ini memakai delegasi eksplisit dari akun supervisor non-admin, bukan bukti bahwa semua alur mention/reconnect atau role akun sudah tervalidasi. Riwayat warning yang sudah tersimpan bukan bukti bahwa kode terbaru kembali gagal.
 
 ## 8. Panduan pemeliharaan upstream
 
