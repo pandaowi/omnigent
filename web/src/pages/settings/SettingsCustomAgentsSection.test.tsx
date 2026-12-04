@@ -328,7 +328,7 @@ describe("Custom agents settings", () => {
     expect(
       document.querySelector('[data-settings-region="custom-agents-list:serverAgents"]'),
     ).not.toBeNull();
-    expect(screen.getByRole("link", { name: "Create" })).toHaveAttribute(
+    expect(screen.getByRole("link", { name: "Create custom agent" })).toHaveAttribute(
       "data-settings-control",
       "custom-agents-list:create",
     );

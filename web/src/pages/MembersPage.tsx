@@ -63,7 +63,13 @@ import {
   removeMemberFromOrganization,
   updateOrganizationMemberRole,
 } from "@/lib/runnersApi";
-import { getCurrentIsAdmin, getCurrentIsSupervisor, resolveIdentity } from "@/lib/identity";
+import {
+  getCurrentIsAdmin,
+  getCurrentIsSupervisor,
+  getCurrentUserId,
+  resolveIdentity,
+  subscribeIdentity,
+} from "@/lib/identity";
 import { useServerInfo } from "@/lib/CapabilitiesContext";
 import { isSingleUserMode } from "@/lib/capabilities";
 import { isBootFallbackInfo } from "@/lib/bootCapabilities";
@@ -245,30 +251,31 @@ export function MembersPage() {
     }
   }, []);
 
-  // Initial load: identity probe + members list
+  // Follow identity recovery while this page remains open.
   useEffect(() => {
     if (isSingleUser || capabilitiesLoading) return;
-    let unmounted = false;
-    void (async () => {
-      const userId = await resolveIdentity();
-      if (unmounted) return;
-      if (userId === null) {
-        // Not authenticated — resolveIdentity already redirects when one exists.
-        return;
-      }
+    let active = true;
+    const update = (userId: string | null) => {
+      if (!active || userId === null) return;
       setMeId(userId);
-      const admin = typeof getCurrentIsAdmin === "function" ? getCurrentIsAdmin() : false;
-      const spv = typeof getCurrentIsSupervisor === "function" ? getCurrentIsSupervisor() : false;
-      setMeIsAdmin(admin);
-      setIsSupervisor(spv);
-      if (admin || spv) {
-        await refreshUsers();
-      }
-    })();
-    return () => {
-      unmounted = true;
+      setMeIsAdmin(typeof getCurrentIsAdmin === "function" ? getCurrentIsAdmin() : false);
+      setIsSupervisor(
+        typeof getCurrentIsSupervisor === "function" ? getCurrentIsSupervisor() : false,
+      );
     };
-  }, [isSingleUser, capabilitiesLoading, refreshUsers]);
+    const unsubscribe = subscribeIdentity(() => update(getCurrentUserId()));
+    void resolveIdentity().then(update);
+    return () => {
+      active = false;
+      unsubscribe();
+    };
+  }, [isSingleUser, capabilitiesLoading]);
+
+  useEffect(() => {
+    if (!isSingleUser && !capabilitiesLoading && (meIsAdmin || isSupervisor)) {
+      void refreshUsers();
+    }
+  }, [refreshUsers, isSingleUser, capabilitiesLoading, meId, meIsAdmin, isSupervisor]);
 
   const memberGroups = useMemo(
     () =>
@@ -1894,7 +1901,6 @@ export function MembersPage() {
               {formatTtl(inviteResult?.expires_at)}. This URL is shown only once.
             </DialogDescription>
           </DialogHeader>
-
           <div className="min-h-0 flex-1 overflow-y-auto p-5 space-y-3">
             <Input
               readOnly
@@ -1952,7 +1958,6 @@ export function MembersPage() {
               once and all existing active sessions have been revoked.
             </DialogDescription>
           </DialogHeader>
-
           <div className="min-h-0 flex-1 overflow-y-auto p-5 space-y-3">
             <Input
               readOnly

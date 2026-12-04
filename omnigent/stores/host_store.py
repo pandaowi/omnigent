@@ -20,7 +20,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import cast
 
-from sqlalchemy import Engine, case, or_, select, true, tuple_, update
+from sqlalchemy import Engine, case, or_, select, true, update
 from sqlalchemy import delete as sql_delete
 from sqlalchemy.engine import CursorResult
 from sqlalchemy.exc import IntegrityError
@@ -36,6 +36,7 @@ from omnigent.db.db_models import (
     current_workspace_id,
 )
 from omnigent.db.enum_codecs import decode_host_status, encode_host_status
+from omnigent.db.keyset import keyset_after
 from omnigent.db.utils import (
     get_or_create_engine,
     make_named_managed_session_maker,
@@ -875,7 +876,7 @@ class HostStore:
 
     def list_hosts(self, user_id: str, is_admin: bool = False) -> list[Host]:
         """
-        List all hosts accessible by a user (owned, assigned directly, assigned via org, or all if admin).
+        List hosts accessible by a user (owned, direct/org-assigned, or all if admin).
 
         Returns both online and offline hosts, ordered by
         ``updated_at`` descending (most recently active first).
@@ -886,9 +887,18 @@ class HostStore:
         """
         from omnigent.server.organization_store import get_organization_store
 
-        shared_host = os.environ.get("OMNIGENT_SHARED_HOST", "").lower() in ("1", "true", "yes", "on")
+        shared_host = os.environ.get("OMNIGENT_SHARED_HOST", "").lower() in (
+            "1",
+            "true",
+            "yes",
+            "on",
+        )
         org_store = get_organization_store()
-        authorized_ids = org_store.get_user_authorized_host_ids(user_id) if not (is_admin or shared_host) else None
+        authorized_ids = (
+            org_store.get_user_authorized_host_ids(user_id)
+            if not (is_admin or shared_host)
+            else None
+        )
 
         with self._session("list_hosts") as session:
             query = session.query(SqlHost).filter(
@@ -897,7 +907,9 @@ class HostStore:
             )
             if not is_admin and not shared_host:
                 if authorized_ids:
-                    query = query.filter(or_(SqlHost.user_id == user_id, SqlHost.host_id.in_(authorized_ids)))
+                    query = query.filter(
+                        or_(SqlHost.user_id == user_id, SqlHost.host_id.in_(authorized_ids))
+                    )
                 else:
                     query = query.filter(SqlHost.user_id == user_id)
             rows = query.order_by(SqlHost.updated_at.desc()).all()
@@ -934,7 +946,11 @@ class HostStore:
             )
             if after is not None:
                 stmt = stmt.where(
-                    tuple_(SqlHost.sandbox_id, SqlHost.workspace_id, SqlHost.host_id) > after
+                    keyset_after(
+                        self._engine.dialect.name,
+                        (SqlHost.sandbox_id, SqlHost.workspace_id, SqlHost.host_id),
+                        after,
+                    )
                 )
             rows = session.execute(stmt).scalars().all()
             return [(row.workspace_id, _row_to_host(row)) for row in rows]
@@ -971,12 +987,11 @@ class HostStore:
             )
             if after is not None:
                 stmt = stmt.where(
-                    tuple_(
-                        SqlHost.terminating_sandbox_id,
-                        SqlHost.workspace_id,
-                        SqlHost.host_id,
+                    keyset_after(
+                        self._engine.dialect.name,
+                        (SqlHost.terminating_sandbox_id, SqlHost.workspace_id, SqlHost.host_id),
+                        after,
                     )
-                    > after
                 )
             rows = session.execute(stmt).scalars().all()
             return [(row.workspace_id, _row_to_host(row)) for row in rows]
@@ -1593,17 +1608,14 @@ class HostStore:
                 .with_for_update()
             ).scalar_one_or_none()
             from omnigent.server.organization_store import get_organization_store
+
             org_store = get_organization_store()
             is_authorized = org_store.is_user_authorized_for_host(
                 user_id=owner,
                 host_id=host_id,
                 host_owner=host.user_id if host else None,
             )
-            if (
-                host is None
-                or host.deleted_at is not None
-                or not is_authorized
-            ):
+            if host is None or host.deleted_at is not None or not is_authorized:
                 raise OmnigentError("host is no longer available", code=ErrorCode.UNAUTHORIZED)
             meta = session.execute(
                 select(SqlConversationMetadata)

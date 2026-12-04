@@ -207,9 +207,9 @@ def build_researcher_spec(parent_spec: AgentSpec) -> AgentSpec:
         # Parent has no os_env. If default bwrap on Linux or seatbelt on macOS
         # is missing or cannot create namespaces (e.g. inside unprivileged container),
         # fallback to 'none' sandbox so web_fetch does not crash turn setup.
-        if sys.platform.startswith("linux") and not _is_bwrap_functional():
-            child_sandbox = OSEnvSandboxSpec(type="none")
-        elif sys.platform == "darwin" and shutil.which("sandbox-exec") is None:
+        if (sys.platform.startswith("linux") and not _is_bwrap_functional()) or (
+            sys.platform == "darwin" and shutil.which("sandbox-exec") is None
+        ):
             child_sandbox = OSEnvSandboxSpec(type="none")
 
     child_os_env = OSEnvSpec(
@@ -263,8 +263,8 @@ def build_researcher_spec(parent_spec: AgentSpec) -> AgentSpec:
         interaction=InteractionConfig(conversational=False),
         tools=ToolsConfig(),
         # A headless one-shot fetcher: no browser pane, review comments,
-        # scheduling, policy editing, agent lookup, journal, project filing or user
-        # memory to drive.
+        # scheduling, policy editing, agent lookup, journal, project filing, user
+        # memory, file sharing or gadgets to drive.
         tool_groups=ToolGroupsConfig(
             browser=False,
             scheduled_tasks=False,
@@ -275,6 +275,8 @@ def build_researcher_spec(parent_spec: AgentSpec) -> AgentSpec:
             projects=False,
             user_inbox=False,
             memory=False,
+            files=False,
+            gadgets=False,
         ),
         os_env=child_os_env,
         instructions=_RESEARCHER_INSTRUCTIONS,

@@ -4,7 +4,7 @@
 
 import { ChevronRightIcon, CircleSlashIcon, Loader2Icon, XCircleIcon } from "lucide-react";
 import type { CSSProperties, ReactNode } from "react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   CodeBlockActions,
   type CodeColorScheme,
@@ -105,6 +105,23 @@ export function formatToolDuration(seconds: number): string {
   return `${hours}h ${remainingMinutes}m`;
 }
 
+// Skip Radix's hidden content and style reads until first open; keep it mounted
+// afterward. Radix suppresses the enter animation of a body that mounts open, so
+// the owner's layout effect (after Radix's) clears that suppression before paint.
+function useMountOnFirstOpen() {
+  const [bodyMounted, setBodyMounted] = useState(false);
+  const bodyRef = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (!bodyMounted) return;
+    const node = bodyRef.current;
+    if (node) {
+      node.style.animationName = "";
+      node.style.transitionDuration = "";
+    }
+  }, [bodyMounted]);
+  return [bodyMounted, (next: boolean) => next && setBodyMounted(true), bodyRef] as const;
+}
+
 interface ToolCardProps {
   /** Display name for the tool. For native tools, this is the friendly label. */
   name: string;
@@ -172,9 +189,11 @@ export function ToolCard({
       : (resolveChatFilePath(title.filePath, root, home)?.path ?? null);
   const onBodyClick = openFile && linkPath ? () => openFile(linkPath) : undefined;
 
+  const [bodyMounted, handleOpenChange, bodyRef] = useMountOnFirstOpen();
   return (
     <Collapsible
       defaultOpen={false}
+      onOpenChange={handleOpenChange}
       className="group not-prose w-full my-0.5 rounded-md border border-border/40 bg-muted/10 transition-colors hover:border-border/70 hover:bg-muted/20 group-data-[state=open]:bg-muted/30 group-data-[state=open]:border-border"
     >
       <ToolTriggerRow
@@ -188,9 +207,14 @@ export function ToolCard({
         onBodyClick={onBodyClick}
       />
       {/* The whole body, code panels included, sits on the Interface font's caption step. */}
-      <CollapsibleContent className="border-t border-border/50 bg-card/30 p-2.5 text-sm [&_code]:text-xs [&_pre]:text-xs data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:animate-out data-[state=open]:animate-in">
-        <DefaultToolBody call={call} duration={displayDuration} view={view} />
-      </CollapsibleContent>
+      {bodyMounted && (
+        <CollapsibleContent
+          ref={bodyRef}
+          className="border-t border-border/50 bg-card/30 p-2.5 text-sm [&_code]:text-xs [&_pre]:text-xs data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:animate-out data-[state=open]:animate-in"
+        >
+          <DefaultToolBody call={call} duration={displayDuration} view={view} />
+        </CollapsibleContent>
+      )}
     </Collapsible>
   );
 }
@@ -443,10 +467,16 @@ function RawToggleButton({ pressed, onToggle }: { pressed: boolean; onToggle: ()
 export function ToolGroupSummary({ tools }: { tools: RenderItem[] }) {
   const label = formatToolRunLabel(tools.map(toolRunCall));
   const count = tools.length;
+  const [bodyMounted, handleOpenChange, bodyRef] = useMountOnFirstOpen();
   return (
     // Named `group/tool-summary` so this collapsible only rotates its
+    // OWN chevron (line 296 in `ToolTriggerRow` uses an unnamed
+    // `group-data-[state=open]:rotate-90` that would otherwise match
+    // any ancestor `.group[data-state=open]` and incorrectly rotate
+    // chevrons of inner tool cards when this outer group is open).
     <Collapsible
       defaultOpen={false}
+      onOpenChange={handleOpenChange}
       className="group/tool-summary not-prose w-full my-1.5 rounded-lg border border-border/60 bg-muted/25 transition-all duration-150 hover:bg-muted/40 hover:border-border group-data-[state=open]/tool-summary:bg-muted/40 group-data-[state=open]/tool-summary:border-border"
     >
       <CollapsibleTrigger className="flex w-full cursor-pointer items-center justify-between px-3 py-1.5 text-left text-muted-foreground text-xs transition-colors hover:text-foreground mobile-touch-target">
@@ -461,36 +491,41 @@ export function ToolGroupSummary({ tools }: { tools: RenderItem[] }) {
         </span>
         <ChevronRightIcon className="size-3.5 shrink-0 transition-transform duration-200 group-data-[state=open]/tool-summary:rotate-90" />
       </CollapsibleTrigger>
-      <CollapsibleContent className="space-y-1.5 border-t border-border/50 bg-card/20 p-2.5 text-xs data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:animate-out data-[state=open]:animate-in">
-        {tools.map((item) => {
-          if (item.kind === "tool") {
-            return (
-              <ToolCard
-                key={`tool:${item.execution.callId}`}
-                name={item.execution.name}
-                arguments={item.execution.arguments}
-                output={item.output}
-                state={item.state}
-                startedAt={item.startedAt}
-                duration={item.duration}
-              />
-            );
-          }
-          if (item.kind === "native_tool") {
-            return (
-              <ToolCard
-                key={`native:${item.itemId ?? item.label}`}
-                name={item.label}
-                nativeToolType={item.toolType}
-                arguments={item.data}
-                output={null}
-                state="output-available"
-              />
-            );
-          }
-          return null;
-        })}
-      </CollapsibleContent>
+      {bodyMounted && (
+        <CollapsibleContent
+          ref={bodyRef}
+          className="space-y-1.5 border-t border-border/50 bg-card/20 p-2.5 text-xs data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:animate-out data-[state=open]:animate-in"
+        >
+          {tools.map((item) => {
+            if (item.kind === "tool") {
+              return (
+                <ToolCard
+                  key={`tool:${item.execution.callId}`}
+                  name={item.execution.name}
+                  arguments={item.execution.arguments}
+                  output={item.output}
+                  state={item.state}
+                  startedAt={item.startedAt}
+                  duration={item.duration}
+                />
+              );
+            }
+            if (item.kind === "native_tool") {
+              return (
+                <ToolCard
+                  key={`native:${item.itemId ?? item.label}`}
+                  name={item.label}
+                  nativeToolType={item.toolType}
+                  arguments={item.data}
+                  output={null}
+                  state="output-available"
+                />
+              );
+            }
+            return null;
+          })}
+        </CollapsibleContent>
+      )}
     </Collapsible>
   );
 }
@@ -918,7 +953,13 @@ function EmptyOutputState({ state }: { state: "output-error" | "cancelled" | "no
   );
 }
 
-function useElapsedDuration(startedAt: number | null | undefined): number | undefined {
+/**
+ * Live seconds since *startedAt*, ticking twice a second, for a running tool's row.
+ *
+ * :param startedAt: Page-clock seconds the call started, e.g. ``12.5``; ``null`` stops the clock.
+ * :returns: Elapsed seconds, or ``undefined`` without a start.
+ */
+export function useElapsedDuration(startedAt: number | null | undefined): number | undefined {
   const [now, setNow] = useState(() => getNowSeconds());
 
   useEffect(() => {
