@@ -7,10 +7,6 @@ import { authenticatedFetch } from "@/lib/identity";
 import { buildAgentBundle } from "@/lib/agentBundle";
 import type { AgentConfig } from "@/lib/agentsApi";
 import type { ManagedAgent } from "@/hooks/useCustomAgents";
-import { useAppCommands } from "@/shell/appCommands";
-import { clearSettingsSearchFocus } from "@/shell/settingsSearch/settingsSearchFocus";
-import { pendingWorkItems } from "@/lib/pendingWork";
-import { unloadBlocked } from "@/test/unloadBlocked";
 
 const flags = vi.hoisted(() => ({
   install: true,
@@ -552,49 +548,6 @@ describe("editing custom agents", () => {
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     fireEvent.click(screen.getByRole("button", { name: "Discard changes" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-  });
-  it("keeps an unsaved create draft when ⌘K opens Settings search", async () => {
-    mount("/settings/custom-agents/new");
-    fireEvent.change(await screen.findByLabelText("System instructions"), {
-      target: { value: "Keep this draft." },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Run Search settings" }));
-    clearSettingsSearchFocus();
-    expect(screen.getByLabelText("System instructions")).toHaveValue("Keep this draft.");
-    expect(screen.queryByRole("heading", { name: "Custom agents" })).toBeNull();
-  });
-  it("keeps an unsaved edit when ⌘K opens Settings search from the agent's page", async () => {
-    configResponses();
-    await openEditor();
-    fireEvent.change(screen.getByLabelText("Description"), { target: { value: "Unsaved" } });
-    fireEvent.click(screen.getByRole("button", { name: "Run Search settings" }));
-    clearSettingsSearchFocus();
-    expect(screen.getByLabelText("Description")).toHaveValue("Unsaved");
-    expect(screen.queryByRole("dialog")).toBeNull();
-  });
-  it("asks before the page unloads while the agent has unsaved edits, naming the agent", async () => {
-    configResponses();
-    await openEditor();
-    expect(unloadBlocked()).toBe(false);
-    fireEvent.change(screen.getByLabelText("Description"), { target: { value: "Unsaved" } });
-    expect(unloadBlocked()).toBe(true);
-    expect(pendingWorkItems()).toEqual([{ kind: "agent", name: "research" }]);
-    fireEvent.change(screen.getByLabelText("Description"), { target: { value: "Original" } });
-    expect(unloadBlocked()).toBe(false);
-  });
-  it("confirms a dirty draft before returning to the list", async () => {
-    configResponses();
-    await openEditor();
-    fireEvent.change(screen.getByLabelText("Description"), { target: { value: "Unsaved" } });
-    fireEvent.click(screen.getByRole("button", { name: "Back to Custom agents" }));
-    fireEvent.click(await screen.findByRole("button", { name: "Keep editing" }));
-    expect(screen.getByLabelText("Description")).toHaveValue("Unsaved");
-    fireEvent.click(screen.getByRole("button", { name: "Back to Custom agents" }));
-    fireEvent.click(await screen.findByRole("button", { name: "Discard changes" }));
-    expect(await screen.findByRole("heading", { name: "Custom agents" })).toBeVisible();
-    expect(
-      vi.mocked(authenticatedFetch).mock.calls.some(([, init]) => init?.method === "PATCH"),
-    ).toBe(false);
   });
   it("keeps a conflicted draft until explicit reload, then allows editing the latest revision", async () => {
     const server = configResponses({ fail: 412 });

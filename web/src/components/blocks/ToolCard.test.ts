@@ -1266,9 +1266,18 @@ describe("ToolCard shell terminal theme", () => {
     });
     const { container } = render(
       createElement(
-        CapabilitiesContext.Provider,
-        { value: info },
-        createElement(TooltipProvider, null, card),
+        NextThemesProvider,
+        {
+          forcedTheme: "light",
+          enableSystem: false,
+          enableColorScheme: false,
+          attribute: [],
+        },
+        createElement(
+          CapabilitiesContext.Provider,
+          { value: info },
+          createElement(TooltipProvider, null, card),
+        ),
       ),
     );
     fireEvent.click(container.querySelector<HTMLElement>('[data-slot="collapsible-trigger"]')!);
@@ -1299,10 +1308,10 @@ describe("ToolCard shell terminal theme", () => {
   it("repaints a pinned block in the theme's own colors with terminal_theme_colors on", () => {
     writeTerminalThemeMode("dark");
     const terminal = renderExpandedShell({ themeColors: true });
-    // The theme's own dark colors, here the default palette's.
-    expect(terminal.style.getPropertyValue("--background")).toBe("#0e0b19");
+    // The theme's own dark colors, here the IPLabs default palette's.
+    expect(terminal.style.getPropertyValue("--background")).toBe("#061212");
     // Selected text takes the dark side's selection color, not the light app's.
-    expect(terminal.style.getPropertyValue("--selection-foreground")).toBe("#f9a8d4");
+    expect(terminal.style.getPropertyValue("--selection-foreground")).toBe("#ffaa07");
   });
 });
 
