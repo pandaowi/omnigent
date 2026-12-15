@@ -1,8 +1,8 @@
 # Dokumentasi Perubahan Versi & Changelog: Origin vs. IPLabs
 
-Dokumen ini menyajikan perbandingan komprehensif antara **versi resmi upstream (Omnigent Origin)** dan **versi kustom platform kita (IPLabs Agent Platform)**, mulai dari rilis basis `v0.21.0` hingga upgrade terbaru **`v0.24.0-iplabs.1`**.
+Dokumen ini menyajikan perbandingan komprehensif antara **versi resmi upstream (Omnigent Origin)** dan **versi kustom platform kita (IPLabs Agent Platform)**, mulai dari rilis basis `v0.21.0` hingga upgrade terbaru **`v0.25.0-iplabs.1`**.
 
-> **Status dokumentasi 4 Desember 2026 (upgrade `v0.24.0`):** Branch `upgrade/v0.24.0-with-custom-features` mengintegrasikan tag resmi upstream `v0.24.0` di atas seluruh fitur kustom IPLabs. Detail commit dan inventaris fitur kustom tersimpan di [AGENT_HANDOFF.md](AGENT_HANDOFF.md) dan [CUSTOM_FEATURES.md](CUSTOM_FEATURES.md).
+> **Status dokumentasi 15 Desember 2026 (upgrade `v0.25.0`):** Branch `upgrade/v0.25.0-with-custom-features` mengintegrasikan tag resmi upstream `v0.25.0` (**849 commit**: `179 feat`, `245 fix`, `23 perf`) di atas seluruh fitur kustom IPLabs. Detail commit dan inventaris fitur kustom tersimpan di [AGENT_HANDOFF.md](AGENT_HANDOFF.md) dan [CUSTOM_FEATURES.md](CUSTOM_FEATURES.md).
 
 ---
 
@@ -10,20 +10,53 @@ Dokumen ini menyajikan perbandingan komprehensif antara **versi resmi upstream (
 
 | Parameter | Upstream Lama | Upstream Baru (Origin) | Versi Kustom Kita (IPLabs) |
 |---|---|---|---|
-| **Tag Versi** | `v0.23.0` | `v0.24.0` | **`v0.24.0-iplabs.1`** |
-| **Tanggal Rilis** | 18 November 2026 | 1 Desember 2026 | **4 Desember 2026** |
-| **Git Branch** | `v0.23.0` | `v0.24.0` | `upgrade/v0.24.0-with-custom-features` |
+| **Tag Versi** | `v0.24.0` | `v0.25.0` | **`v0.25.0-iplabs.1`** |
+| **Tanggal Rilis** | 1 Desember 2026 | 9 Desember 2026 | **15 Desember 2026** |
+| **Git Branch** | `v0.24.0` | `v0.25.0` | `upgrade/v0.25.0-with-custom-features` |
 | **Branding Identitas** | Omnigent | Omnigent | **IPLabs Agent Platform** (Imani Prima) |
 | **Ekosistem Runner** | Local/Generic Sandboxes | Local/Generic Sandboxes | **Coder Workspaces Multi-Runner** (`omnigent-runner-dev`, `frappe-dev`, `demo2`, dll.) |
 | **Akses & Keamanan** | Admin / Non-Admin + Admin View Toggle | Admin / Non-Admin + Admin View Toggle | **3-Tier Enterprise RBAC** (Global Admin, Supervisor, Member) |
 | **Isolasi Folder** | Shared Home Workspace | Shared Home Workspace | **Strict Path Jailing** (`~/workspaces/{divisi}/{username}`) |
-| **Custom Agents & Squads** | Unified Settings Catalog | Unified Settings Catalog | **`charcoal-ui` Wizard & Builder** (Runner Live Probe, Avatar Picker, Squad Assign Single Agent, Native Codex/OpenCode/AGY) |
-| **Kolaborasi Agen** | Nested + Permission Control | Nested + Project Kanban & Workflow Share | **Agent Teams Builder**, `@mention` Agent & Better-Paseo Kanban (`/tasks`) |
-| **Status Verifikasi** | Upstream CI | Upstream CI | **TypeScript: 0 Error \| Pytest RBAC: 5/5 Passed \| Web Build: OK \| Oxlint: 0 Error** |
+| **Custom Agents & Squads** | Unified Settings Catalog | Unified Settings Catalog + Factory Roles | **`charcoal-ui` Wizard & Builder** (Runner Live Probe, Avatar Picker, Squad Assign Single Agent, Native Codex/OpenCode/AGY) |
+| **Kolaborasi Agen** | Nested + Project Kanban | Factory Team/Mandate + Spaces (ex-Gadgets) | **Agent Teams Builder**, `@mention` Agent & Better-Paseo Kanban (`/tasks`) |
+| **Status Verifikasi** | Upstream CI | Upstream CI | **TypeScript: 0 Error \| Web Build: OK \| Pytest RBAC & Prompt: 52/52 Passed \| Vitest Core/Custom (10 suites): 1,072 Passed (8 skipped)** |
 
 ---
 
-## 🚀 2. Pembaruan Upstream Origin (`v0.23.0` ➔ `v0.24.0`)
+## 🚀 2. Pembaruan Upstream Origin (`v0.24.0` ➔ `v0.25.0`)
+
+### A. Major Upgrades (Pembaruan Utama Arsitektur)
+
+1. **Project Factory — Team Role Templates, Mandate & MCP Endpoint (`#16318`, `#16336`, `#16345`, `#16749`, `#16190`)**
+   - Team dialog dirombak dengan template role, tampilan KPI per role, serta kontrol jumlah helper paralel per role oleh owner/Manager.
+   - Dukungan dialog persetujuan/penolakan proposal mandat agen (`#16345`), sign-off green check chip (`#16773`), serta endpoint MCP khusus Factory (`#16190`).
+   - Integrasi otomatisasi Slack saat channel dikaitkan/dilepas (`#16031`) dan peringatan ke Lead jika tool call sesi diam selama 20 menit (`#16404`).
+
+2. **Host-Owned Chrome Browser Tab (`#14770`, `#15902`–`#15905`)**
+   - Menambahkan tab Chrome Browser yang berjalan di sisi host/runner per sesi, lengkap dengan deteksi profil yang membutuhkan sign-in, jendela sign-in profil interaktif, serta setup/reset profil langsung dari tab.
+
+3. **Antigravity Native (`agy`) First-Class Tool Cards & Relay (`#14378`)**
+   - Sesi `antigravity-native` kini merender tool card kelas satu dengan panel terminal shell + exit codes, link file workspace yang dapat diklik, ringkasan tool-run terlipat, dan payload MCP streaming penuh.
+
+4. **Rename Internal `Gadgets` ➔ `Spaces` (`#15528`) & Vega-Lite Interactive Charts (`#13967`)**
+   - Seluruh jalur `gadgets` (sidebar, navigasi, templates, SDK) bermigrasi ke `Spaces` dengan tetap mempertahankan nav kustom `Agents & Teams` dan Electron branding `IPLabs` (`0.25.0`, auto-updater upstream tetap dinonaktifkan).
+
+### B. Minor Upgrades & UX Improvements (Peningkatan Antarmuka)
+
+1. **Context Ring Breakdown Tray (`#13965`)**: Klik indikator context ring di composer untuk melihat rincian estimasi pengisi context window (system prompt, tools, attachments, riwayat chat, dan sisa ruang).
+2. **Board Tool Rail, Nomor Tiket & Edit Judul Inline (`#16516`, `#16718`, `#16728`, `#16742`, `#16746`)**: Nomor tiket tampil di seluruh view Kanban, edit judul tiket inline via ikon pensil, serta panel Files/Team/Automations full-height di sisi board.
+3. **Pull Request Cards, Status Filter & Diff Toolbar (`#13107`, `#16160`, `#16574`, `#16600`, `#16661`)**: Preview kartu PR di chat dengan pilihan buka di Omnigent/GitHub, filter status daftar PR, dan panel filter/pengaturan diff yang dirapikan.
+4. **Kanban Working/Needs-Attention Preview (`#15860`) & Desktop Async Host Connection (`#16494`)**: Preview respons tampil di kartu Kanban aktif/butuh perhatian, plus peringatan disk host rendah (`#16399`) dan upload file via paste/drop ke terminal (`#16335`, behind flag).
+
+### C. Performance & Bug Fixes (Stabilitas Sistem)
+
+1. **Web Re-Render Skipping (`#15632`–`#15638`) & Git-Index File Search (`#16138`)**: Mengurangi re-render panel workspace, shell, header, dan tombol composer, serta membatasi pencarian *Go to File* ke index Git.
+2. **Store & Automation Throughput (`#16596`, `#16099`, `#16279`, `#16479`, `#14882`)**: Copy fork percakapan memakai *chunked multi-row INSERT*, offload kerja DB scheduled-task/account, serta penjadwalan automations yang di-stagger dan fitur mute notifikasi per sesi/user.
+3. **Antigravity, Codex & Subagent Fixes (`#16059`, `#16060`, `#14090`, `#16023`, `#15656`, `#16453`)**: Menjaga subagent chat tetap aktif saat scheduled wake, mencegah parent terbangun ganda, menjaga percakapan `/clear` agy, discovery skill global, serta mempertahankan `CODEX_DIRECT_TOOL_INSTRUCTION`, `AGENT_MENTION_COORDINATION_INSTRUCTION`, dan preview screenshot inline pada `ToolCard`.
+
+---
+
+## 📜 2B. Riwayat Pembaruan Sebelumnya (`v0.23.0` ➔ `v0.24.0`)
 
 ### A. Major Upgrades (Pembaruan Utama Arsitektur)
 
