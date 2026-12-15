@@ -136,6 +136,7 @@ function refreshAgents(client: ReturnType<typeof useQueryClient>) {
     "available-agents-user",
     "available-agents-catalog",
     "available-agents",
+    "available-agent-by-id",
     "session-agent",
     "conversations",
   ]) {

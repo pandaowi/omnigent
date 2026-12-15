@@ -26,14 +26,15 @@ import {
   Link2Icon,
   Loader2Icon,
   PencilIcon,
+  RepeatIcon,
   SplitIcon,
   SquareTerminalIcon,
   XIcon,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
+import { LOOP_TIMER_ORIGIN } from "@/lib/sessionTimersApi";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { askUserQuestionPayloadOf } from "@/lib/askUserQuestion";
 import { userColor, userColorTint, userInitials } from "@/lib/userBadge";
 import {
   Message,
@@ -65,6 +66,8 @@ import {
 } from "@/components/blocks/StatusBlocks";
 import { SystemMessageView } from "@/components/blocks/SystemMessage";
 import { ActivityNotice } from "@/components/blocks/TaskActivityMessage";
+import { TicketUpdatePreview } from "./TicketUpdateCards";
+import { parseTicketUpdateMessage } from "@/lib/ticketUpdateMessage";
 import {
   isSystemUserContent,
   parseSystemMessage,
@@ -74,7 +77,6 @@ import { Button } from "@/components/ui/button";
 import { BrandLogo } from "@/components/BrandLogo";
 import { RunningDot } from "@/components/RunningDot";
 import { formatMessageTimestamp } from "@/lib/relativeTime";
-import { throttleAnimations } from "@/lib/throttledAnimations";
 import { cn } from "@/lib/utils";
 import {
   splitKnownSlashCommand,
@@ -589,18 +591,6 @@ export function collectPendingElicitations(bubbles: Bubble[]): ElicitationItem[]
   return pending;
 }
 
-// Keyboard input drives the newest pending AskUserQuestion. A newer one still
-// awaiting delivery holds the keys, so older questions stay inert.
-export function keyboardActiveQuestionId(pending: ElicitationItem[]): string | null {
-  for (let index = pending.length - 1; index >= 0; index -= 1) {
-    const item = pending[index]!;
-    if (askUserQuestionPayloadOf(item) === null) continue;
-    const awaitingDelivery = item.nativeDelivery && item.nativeDelivery.state !== "ready";
-    return awaitingDelivery ? null : item.elicitationId;
-  }
-  return null;
-}
-
 // Drop the pending elicitation cards from the transcript bubbles so they
 // don't render twice. Returns the input array unchanged when nothing is
 // pending, so the memo stays stable.
@@ -861,7 +851,7 @@ export function WorkingIndicator() {
       </span>
       <Message from="assistant" data-testid="working-indicator" aria-hidden="true">
         <MessageContent>
-          <div ref={throttleAnimations} className="flex items-center gap-1.5 py-0.5">
+          <div className="flex items-center gap-1.5 py-0.5">
             <BrandLogo variant="icon" className="otto-working h-4 w-auto shrink-0" />
             <Shimmer className="text-sm" duration={1.5}>
               {label}
@@ -884,7 +874,7 @@ const WORKING_ROW_CLOSE: KeyframeAnimationOptions = {
  * The Working row, kept while it eases closed after the turn ends, so a
  * transcript scrolled to its end doesn't drop by the row's height in one frame.
  */
-export function WorkingIndicatorRow({ show }: { show: boolean }) {
+export const WorkingIndicatorRow = memo(function WorkingIndicatorRow({ show }: { show: boolean }) {
   const rowRef = useRef<HTMLDivElement>(null);
   const [shown, setShown] = useState(show);
   const [closing, setClosing] = useState(false);
@@ -920,7 +910,7 @@ export function WorkingIndicatorRow({ show }: { show: boolean }) {
       <WorkingIndicator />
     </div>
   );
-}
+});
 
 /**
  * Decide whether to render the main chat's "Working…" indicator.
@@ -1181,6 +1171,7 @@ function useMessageActionVisibility(persistentOnMobile = false, persistentOnDesk
 
   return {
     actionsId,
+    isMobile,
     visibilityToggle: isMobile ? (
       <button
         type="button"
@@ -1213,7 +1204,13 @@ function useMessageActionVisibility(persistentOnMobile = false, persistentOnDesk
 // How a composer reply quote is serialized into the sent text (see serializeReplyDraft).
 const REPLY_QUOTE_PARAGRAPH = /(^|\n\n)> /;
 
-function UserBubble({ bubble }: { bubble: Extract<Bubble, { kind: "user" }> }) {
+function UserBubble({
+  bubble,
+  skipTicketUpdates = false,
+}: {
+  bubble: Extract<Bubble, { kind: "user" }>;
+  skipTicketUpdates?: boolean;
+}) {
   // Scoped so a side-chat bubble builds attachment URLs against the CHILD, not
   // the main conversation the root store projects.
   const sessionId = useScopedConversationId();
@@ -1247,6 +1244,10 @@ function UserBubble({ bubble }: { bubble: Extract<Bubble, { kind: "user" }> }) {
   const fileChips = bubble.content.filter(
     (c): c is Extract<MessageContentBlock, { type: "input_file" }> => c.type === "input_file",
   );
+  const ticketUpdate =
+    !skipTicketUpdates && !origin && !isShellCommand && !images.length && !fileChips.length
+      ? parseTicketUpdateMessage(text)
+      : null;
   // "@"-tagged files and sessions ride in as text markers; render them as
   // inline pills where they sit in the sentence.
   const renderedText = isShellCommand ? text : userMarkdownText(bubble.content);
@@ -1255,8 +1256,8 @@ function UserBubble({ bubble }: { bubble: Extract<Bubble, { kind: "user" }> }) {
   const { isCopied, handleCopy } = useCopyMessage(() => text);
   const ts = formatBubbleTimestamp(bubble.createdAtS);
   const awaitingAgent = Boolean(bubble.pending && bubble.awaitingAgent);
-  const { toggleActions, visibilityClassName, visibilityToggle, actionsId } =
-    useMessageActionVisibility(awaitingAgent, awaitingAgent);
+  const { toggleActions, visibilityClassName, visibilityToggle, actionsId, isMobile } =
+    useMessageActionVisibility(awaitingAgent);
   const { isLinkCopied, handleCopyLink } = useCopyMessageLink(userMessageLinkId(bubble));
   // Collapse long prompts by default to avoid expensive Markdown parsing and
   // a large DOM for text the user hasn't asked to read yet.
@@ -1282,6 +1283,19 @@ function UserBubble({ bubble }: { bubble: Extract<Bubble, { kind: "user" }> }) {
   if (!origin && images.length === 0 && fileChips.length === 0) {
     const parsed = parseSystemMessage(text);
     if (parsed) return <SystemMessageView message={parsed} />;
+  }
+  if (ticketUpdate && !bubble.pending && !bubble.undelivered) {
+    return (
+      <TicketUpdatePreview
+        message={ticketUpdate}
+        messageId={bubble.itemId}
+        author={bubble.createdBy}
+        systemText={joinTextBlocks(bubble.content)}
+        sessionId={sessionId}
+        createdAtS={bubble.createdAtS}
+        fallback={<UserBubble bubble={bubble} skipTicketUpdates />}
+      />
+    );
   }
   // Parsed from the rendered text, so its words keep their mention pills.
   const designRequest = isShellCommand || origin ? null : parseDesignRequest(renderedText);
@@ -1319,7 +1333,27 @@ function UserBubble({ bubble }: { bubble: Extract<Bubble, { kind: "user" }> }) {
     >
       <div className="ml-auto flex w-fit max-w-full flex-col items-end">
         {/* Keep the avatar beside the attachments and text as one aligned message. */}
-        <div className="flex w-fit max-w-full items-end gap-1.5">
+        <div
+          data-testid="user-message-body"
+          className={cn(
+            "flex w-fit max-w-full items-end gap-1.5 transition-opacity",
+            awaitingAgent && "opacity-70",
+          )}
+        >
+          {bubble.origin === LOOP_TIMER_ORIGIN && (
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <span
+                  data-testid="message-origin"
+                  className="flex shrink-0 items-center gap-1 text-muted-foreground text-xs"
+                >
+                  <RepeatIcon className="size-3.5" aria-hidden="true" />
+                  Loop
+                </span>
+              </TooltipTrigger>
+              <TooltipContent>Sent by /loop</TooltipContent>
+            </Tooltip>
+          )}
           {showAuthorBadge && author && (
             <Tooltip>
               <TooltipTrigger asChild>
@@ -1528,13 +1562,14 @@ function UserBubble({ bubble }: { bubble: Extract<Bubble, { kind: "user" }> }) {
         )}
         {visibilityToggle}
         <div className="flex max-w-full items-center justify-end gap-3 pt-1 mobile-app:py-0">
-          {/* A mid-turn message can wait minutes behind a long tool call and must
-              not look delivered, so its whole footer stays visible until read. */}
           {awaitingAgent && (
             <span
-              className="min-w-0 truncate text-sm leading-4 text-muted-foreground"
+              tabIndex={!text && !isMobile ? 0 : undefined}
+              className={cn(
+                "max-w-full text-balance text-right text-sm leading-4 text-muted-foreground focus-visible:rounded-sm focus-visible:outline-2 focus-visible:outline-ring",
+                isMobile ? "opacity-100" : visibilityClassName,
+              )}
               data-testid="message-awaiting-agent"
-              title="The agent will read this after its current step"
             >
               The agent will read this after its current step
             </span>
@@ -1902,7 +1937,7 @@ export function ScrollToBottomOnSend({ nonce }: { nonce: number }) {
 const POINTER_STATE_EVENTS = ["pointerdown", "pointerup", "pointercancel"] as const;
 
 /** Keep bottom-locked readers pinned when the viewport or the transcript changes height. */
-export function KeepBottomOnResize() {
+export const KeepBottomOnResize = memo(function KeepBottomOnResize() {
   const ctx = useStickToBottomContext() as ReturnType<typeof useStickToBottomContext> & {
     scrollRef?: React.RefObject<HTMLElement>;
   };
@@ -1982,7 +2017,7 @@ export function KeepBottomOnResize() {
   }, [scrollRef, contentRef, scrollToBottom, state]);
 
   return null;
-}
+});
 
 export function HistoryLoadingIndicator() {
   return (
@@ -2049,7 +2084,7 @@ function isEditableTarget(target: EventTarget | null): boolean {
   );
 }
 
-export function HistoryAutoLoader({
+export const HistoryAutoLoader = memo(function HistoryAutoLoader({
   scrollElement,
   rowCount,
 }: {
@@ -2326,7 +2361,7 @@ export function HistoryAutoLoader({
 
   // No visible control — history loads purely on reader input.
   return null;
-}
+});
 
 /** Top inset for a pinned anchor: 16px beyond the fade's fully opaque edge. */
 const PINNED_ANCHOR_TOP_GAP_PX = 96;
@@ -2668,7 +2703,7 @@ export function ConversationScrollRefBridge({
  * @param scroller - Scroll container + lock controls (ConversationScrollRefBridge).
  * @param hasMoreHistory - Whether older messages exist before the loaded window.
  */
-export function JumpToTopButton({
+export const JumpToTopButton = memo(function JumpToTopButton({
   containerEl,
   scroller,
   hasMoreHistory,
@@ -2823,4 +2858,4 @@ export function JumpToTopButton({
       </Button>
     </div>
   );
-}
+});

@@ -1,7 +1,7 @@
 {
   "name": "omnigent-desktop-electron",
   "productName": "IPLabs",
-  "version": "0.24.0",
+  "version": "0.25.0",
   "description": "IPLabs desktop shell (Electron edition) — a thin native wrapper around the server-served web UI.",
   "private": true,
   "main": "src/main.js",
@@ -68,6 +68,7 @@
     "files": [
       "src/**/*",
       "about/**/*",
+      "custom-headers/**/*",
       "browser-permission/**/*",
       "workspace-picker/**/*",
       "setup/**/*",
